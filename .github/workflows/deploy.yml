@@ -1,0 +1,77 @@
+name: Deploy GPS Audit
+
+on:
+  push:
+    branches: [dev, main]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Environment to deploy
+        required: true
+        type: choice
+        options: [dev, prod]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gps-audit-deploy-${{ github.event_name == 'workflow_dispatch' && inputs.target || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  deploy-dev:
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'workflow_dispatch' && inputs.target == 'dev')
+    runs-on: [self-hosted, Linux, X64, dev]
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+      - name: Deploy DEV
+        env:
+          TARGET_DIR: /opt/merci-server/apps/gps-audit/dev
+        run: |
+          set -euo pipefail
+          test -f "$TARGET_DIR/.env" || { echo "Missing $TARGET_DIR/.env; create it from env-templates/dev.env.example first."; exit 1; }
+          mkdir -p "$TARGET_DIR/source" "$TARGET_DIR/storage/app-data" "$TARGET_DIR/storage/cv-models"
+          rsync -a --delete \
+            --exclude='.git/' --exclude='node_modules/' --exclude='**/node_modules/' \
+            --exclude='**/dist/' --exclude='**/__pycache__/' --exclude='**/.pytest_cache/' \
+            --exclude='storage/' --exclude='.env' \
+            ./ "$TARGET_DIR/source/"
+          docker compose --project-name gps-audit-dev \
+            --project-directory "$TARGET_DIR/source" \
+            --env-file "$TARGET_DIR/.env" \
+            -f "$TARGET_DIR/source/docker-compose.yml" \
+            up -d --build --remove-orphans
+          docker compose --project-name gps-audit-dev \
+            --project-directory "$TARGET_DIR/source" \
+            --env-file "$TARGET_DIR/.env" \
+            -f "$TARGET_DIR/source/docker-compose.yml" ps
+
+  deploy-prod:
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.target == 'prod')
+    runs-on: [self-hosted, Linux, X64, prod]
+    environment: production
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+      - name: Deploy PROD
+        env:
+          TARGET_DIR: /opt/merci-server/apps/gps-audit/prod
+        run: |
+          set -euo pipefail
+          test -f "$TARGET_DIR/.env" || { echo "Missing $TARGET_DIR/.env; create it from env-templates/prod.env.example first."; exit 1; }
+          mkdir -p "$TARGET_DIR/source" "$TARGET_DIR/storage/app-data" "$TARGET_DIR/storage/cv-models"
+          rsync -a --delete \
+            --exclude='.git/' --exclude='node_modules/' --exclude='**/node_modules/' \
+            --exclude='**/dist/' --exclude='**/__pycache__/' --exclude='**/.pytest_cache/' \
+            --exclude='storage/' --exclude='.env' \
+            ./ "$TARGET_DIR/source/"
+          docker compose --project-name gps-audit-prod \
+            --project-directory "$TARGET_DIR/source" \
+            --env-file "$TARGET_DIR/.env" \
+            -f "$TARGET_DIR/source/docker-compose.yml" \
+            up -d --build --remove-orphans
+          docker compose --project-name gps-audit-prod \
+            --project-directory "$TARGET_DIR/source" \
+            --env-file "$TARGET_DIR/.env" \
+            -f "$TARGET_DIR/source/docker-compose.yml" ps
