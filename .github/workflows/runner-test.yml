@@ -1,0 +1,23 @@
+name: Runner Test
+
+on:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: [self-hosted, Linux, X64, dev]
+
+    steps:
+      - name: Check Server
+        run: |
+          echo "GitHub Actions berhasil terhubung!"
+          echo "Hostname:"
+          hostname
+          echo "User:"
+          whoami
+          echo "Docker:"
+          docker --version
+          echo "Docker Compose:"
+          docker compose version
+          echo "Deployment directory:"
+          ls -la /opt/merci-server/apps/gps-audit
