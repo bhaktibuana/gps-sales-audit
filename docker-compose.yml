@@ -1,0 +1,103 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    container_name: gps-audit-api
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in the project .env file}
+      REDIS_URL: ${REDIS_URL:?Set REDIS_URL in the project .env file}
+      VIDEO_WORKER_URL: http://video-worker:8000
+      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:8080}
+      APP_DATA_DIR: /app/storage
+      INITIAL_ADMIN_USERNAME: ${INITIAL_ADMIN_USERNAME:-admin}
+      INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:-}
+      INITIAL_ADMIN_NAME: ${INITIAL_ADMIN_NAME:-System Administrator}
+      AUTH_SESSION_HOURS: ${AUTH_SESSION_HOURS:-8}
+      AUDIT_DB_POOL_SIZE: ${AUDIT_DB_POOL_SIZE:-5}
+      MAX_BATCH_VIDEO_FILES: ${MAX_BATCH_VIDEO_FILES:-200}
+      MAX_BATCH_ZIP_ENTRIES: ${MAX_BATCH_ZIP_ENTRIES:-1000}
+      MAX_BATCH_VIDEO_SIZE_BYTES: ${MAX_BATCH_VIDEO_SIZE_BYTES:-262144000}
+      MAX_BATCH_UNCOMPRESSED_BYTES: ${MAX_BATCH_UNCOMPRESSED_BYTES:-8589934592}
+      VIDEO_QUEUE_CONCURRENCY: ${VIDEO_QUEUE_CONCURRENCY:-1}
+      AI_PROVIDER: ${AI_PROVIDER:-mock}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-}
+      AI_REVIEW_MAX_FRAMES: ${AI_REVIEW_MAX_FRAMES:-5}
+      AI_REVIEW_PILOT_LIMIT: ${AI_REVIEW_PILOT_LIMIT:-100}
+      AI_REVIEW_QUEUE_CONCURRENCY: ${AI_REVIEW_QUEUE_CONCURRENCY:-1}
+      OPENAI_REVIEW_TIMEOUT_MS: ${OPENAI_REVIEW_TIMEOUT_MS:-180000}
+      R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:-}
+      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
+      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
+      R2_BUCKET: ${R2_BUCKET:-gps-sales-audit}
+      R2_ENDPOINT: ${R2_ENDPOINT:-}
+    volumes:
+      - ./storage/app-data:/app/storage
+    depends_on:
+      video-worker:
+        condition: service_healthy
+    networks:
+      - app-network
+      - database-network
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        VITE_APP_ENV: ${VITE_APP_ENV:-development}
+    container_name: gps-audit-web
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - app-network
+
+  video-worker:
+    build:
+      context: ./apps/video-worker
+    container_name: gps-audit-video-worker
+    restart: unless-stopped
+    environment:
+      VIDEO_OVERLAY_TIMEZONE: ${VIDEO_OVERLAY_TIMEZONE:-Asia/Jakarta}
+      OCR_SAMPLE_FPS: ${OCR_SAMPLE_FPS:-3}
+      OCR_MAX_FRAMES: ${OCR_MAX_FRAMES:-90}
+      OCR_TIMEOUT_SECONDS: ${OCR_TIMEOUT_SECONDS:-12}
+      CV_MODELS_DIR: /app/models
+      CV_POSTERS_DIR: /app/assets/posters
+      CV_SAMPLE_FPS: ${CV_SAMPLE_FPS:-2}
+      CV_MAX_FRAMES: ${CV_MAX_FRAMES:-240}
+      CV_VEHICLE_CONFIDENCE: ${CV_VEHICLE_CONFIDENCE:-0.30}
+      POSTER_VEHICLE_OVERLAP_THRESHOLD: ${POSTER_VEHICLE_OVERLAP_THRESHOLD:-0.50}
+    volumes:
+      - ./storage/cv-models:/app/models
+    expose:
+      - "8000"
+    networks:
+      - app-network
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+networks:
+  app-network:
+    driver: bridge
+  database-network:
+    external: true
+    name: database-network

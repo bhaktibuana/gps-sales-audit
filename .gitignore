@@ -1,0 +1,71 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Dependencies
+node_modules/
+**/node_modules/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# Build output
+dist/
+build/
+coverage/
+.vite/
+.next/
+out/
+
+# Logs
+*.log
+logs/
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# Runtime & temporary files
+tmp/
+temp/
+*.tmp
+*.swp
+.DS_Store
+Thumbs.db
+
+# IDE & editor
+.vscode/
+.idea/
+*.suo
+*.user
+
+# Docker overrides
+docker-compose.override.yml
+
+# Database files & dumps
+*.sql
+*.dump
+*.backup
+*.sqlite
+*.sqlite3
+
+# Uploads, generated videos & processing output
+storage/
+uploads/
+video-worker/cv-output/
+video-worker/models/
+*.mp4
+*.mov
+*.avi
+*.mkv
+*.zip
+
+# Python
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# OS
+Desktop.ini

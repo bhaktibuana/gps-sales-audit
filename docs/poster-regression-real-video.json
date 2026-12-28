@@ -1,0 +1,38 @@
+{
+  "source_video": "TimeVideo_20260902_111856.mp4",
+  "sampling_fps": 1,
+  "poster_status": "DETECTED",
+  "primary_reference": "poster_pl",
+  "timestamps": [
+    "2.00",
+    "3.00"
+  ],
+  "reference_results": {
+    "banner_pb": {
+      "status": "REVIEW",
+      "candidate_timestamps": [
+        "6.00"
+      ],
+      "context_status": "REJECTED_VEHICLE_SURFACE",
+      "reason_code": "POSTER_CANDIDATE_OVERLAPS_VEHICLE"
+    },
+    "poster_pb": {
+      "status": "REVIEW",
+      "candidate_timestamps": [
+        "6.00"
+      ],
+      "context_status": "REJECTED_VEHICLE_SURFACE",
+      "reason_code": "POSTER_CANDIDATE_OVERLAPS_VEHICLE"
+    },
+    "poster_pl": {
+      "status": "DETECTED",
+      "candidate_timestamps": [
+        "2.00",
+        "3.00"
+      ],
+      "context_status": "NO_VEHICLE_OVERLAP_DETECTED",
+      "reason_code": null
+    }
+  },
+  "vehicle_test_note": "Vehicle box is synthetically placed over the real truck-banner candidate at 6.0s. This validates aggregation and overlap logic; deployment YOLOX inference still depends on its downloaded model."
+}
