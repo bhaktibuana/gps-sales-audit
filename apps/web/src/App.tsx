@@ -283,9 +283,16 @@ function App() {
   };
 
   useEffect(() => {
+    // Do not request protected audit data until the initial session check has
+    // completed and an authenticated user is available. This avoids a false
+    // 401/storage warning during the login-to-workspace transition.
+    if (!authReady || !authUser) {
+      setStorageWarning(null);
+      return;
+    }
     const timer = window.setTimeout(() => { void refreshAuditHistory(historySearch); }, 250);
     return () => window.clearTimeout(timer);
-  }, [historySearch, refreshAuditHistory]);
+  }, [authReady, authUser, historySearch, refreshAuditHistory]);
 
   useEffect(() => {
     let active = true;

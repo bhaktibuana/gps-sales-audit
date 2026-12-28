@@ -83,6 +83,43 @@ interface VideoBatchStatus {
 
 const ACTIVE_STATUSES = new Set(["QUEUED", "PROCESSING"]);
 
+function AuthenticatedEvidenceImage({ url, alt, loading }: { url: string; alt: string; loading?: "lazy" | "eager" }) {
+  const [objectUrl, setObjectUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    let createdUrl: string | null = null;
+    setObjectUrl(null);
+    setFailed(false);
+
+    // Use fetch so the shared API fetch wrapper can attach the session Bearer token.
+    void fetch(url, { credentials: "same-origin" })
+      .then((response) => {
+        if (!response.ok) throw new Error(`Evidence image request failed (${response.status})`);
+        return response.blob();
+      })
+      .then((blob) => {
+        if (!blob.type.startsWith("image/")) throw new Error("Evidence response is not an image");
+        if (!active) return;
+        createdUrl = URL.createObjectURL(blob);
+        setObjectUrl(createdUrl);
+      })
+      .catch(() => { if (active) setFailed(true); });
+
+    return () => {
+      active = false;
+      if (createdUrl) URL.revokeObjectURL(createdUrl);
+    };
+  }, [url]);
+
+  if (failed) return <span className="batch-evidence-image-error">Preview bukti tidak dapat dimuat</span>;
+  return objectUrl
+    ? <img src={objectUrl} alt={alt} loading={loading ?? "lazy"} />
+    : <span className="batch-evidence-image-loading" role="img" aria-label={`Memuat ${alt}`}>Memuat bukti…</span>;
+}
+
+
 function statusLabel(status: string): string {
   const labels: Record<string, string> = {
     QUEUED: "Menunggu antrean",
@@ -505,7 +542,7 @@ export function VideoBatchPanel({ onBatchChange, lenId, onLenIdChange, phase, on
                   <div className="batch-evidence-grid">
                     {video.computerVisionSummary.evidenceFrames.map((frame) => (
                       <button type="button" key={frame.url} className="batch-evidence-thumb" onClick={() => setSelectedEvidenceFrame({ url: frame.url, alt: `Bukti ${frame.categories.join(", ")} pada ${frame.frameTimeSeconds.toFixed(1)} detik`, label: `${frame.categories.join(" · ")} · ${frame.frameTimeSeconds.toFixed(1)}s` })} aria-label={`Perbesar bukti ${frame.categories.join(", ")}`}>
-                        <img src={frame.url} alt={`Bukti ${frame.categories.join(", ")} pada ${frame.frameTimeSeconds.toFixed(1)} detik`} loading="lazy"/>
+                        <AuthenticatedEvidenceImage url={frame.url} alt={`Bukti ${frame.categories.join(", ")} pada ${frame.frameTimeSeconds.toFixed(1)} detik`} loading="lazy"/>
                         <span>{frame.categories.join(" · ")} · {frame.frameTimeSeconds.toFixed(1)}s</span>
                       </button>
                     ))}
@@ -536,7 +573,7 @@ export function VideoBatchPanel({ onBatchChange, lenId, onLenIdChange, phase, on
         <div className="evidence-preview-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedEvidenceFrame(null); }}>
           <section className="evidence-preview-modal" role="dialog" aria-modal="true" aria-label="Preview frame bukti">
             <header><div><strong>Preview bukti kunjungan</strong><span>{selectedEvidenceFrame.label}</span></div><button type="button" className="evidence-preview-close" onClick={() => setSelectedEvidenceFrame(null)} aria-label="Tutup preview">×</button></header>
-            <img src={selectedEvidenceFrame.url} alt={selectedEvidenceFrame.alt}/>
+            <AuthenticatedEvidenceImage url={selectedEvidenceFrame.url} alt={selectedEvidenceFrame.alt} loading="eager"/>
           </section>
         </div>
       )}

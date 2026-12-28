@@ -3228,3 +3228,18 @@ select:disabled { cursor: not-allowed; opacity: .6; }
 .audit-map-modal-body .map-viewer { min-height: 100%; }
 .audit-map-modal > footer { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 20px; border-top: 1px solid #e9edf3; }
 @media(max-width:650px) { .auth-card { padding: 27px 22px; }.audit-map-modal-backdrop { padding: 8px; }.audit-map-modal { width: 100%; height: 96vh; border-radius: 12px; }.audit-map-modal > header { padding: 14px; }.audit-map-modal-body { padding: 8px; }.audit-map-modal > footer { align-items: flex-start; flex-direction: column; padding: 10px 14px; }.profile-trigger-copy { display: none; } }
+
+.batch-evidence-image-loading,
+.batch-evidence-image-error {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  min-height: 96px;
+  padding: 10px;
+  color: #8491a5;
+  font-size: 11px;
+  text-align: center;
+  background: #f3f5f8;
+  border-radius: 8px;
+}
+.batch-evidence-image-error { color: #b45309; }
