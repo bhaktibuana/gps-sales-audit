@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { AuthenticatedVideo } from "./AuthenticatedVideo";
 import type { GpsAuditResult, GpsAuditStop, GpsShortVisitCandidate } from "./lib/api";
 
 type InvestigationFilter = "ALL" | "CUSTOMER" | "SHORT" | "OUTSIDE" | "VIDEO" | "FACTORY";
@@ -487,7 +488,7 @@ export function VisitInvestigation({ gpsAudit, finalAudit = null, videoProcessin
                   const evidenceFrames = [...new Set([...(poster?.evidenceFrames ?? []), ...(human?.evidenceFrames ?? []), ...(shop?.evidenceFrames ?? [])])];
                   return <article className="visit-video-card" key={video.videoId ?? video.filename}>
                     <div className="visit-video-heading"><div><strong>{video.filename ?? video.videoId ?? "Video kunjungan"}</strong><small>{video.videoId} · {formatDateTime(video.recordingTimestamp)}</small></div><Badge status={video.finalStatus ?? video.aiReviewStatus ?? "REVIEW"}/></div>
-                    {streamUrl ? <video className="visit-video-player" controls playsInline preload="metadata" src={streamUrl}>Browser tidak mendukung pemutaran video.</video> : <div className="visit-empty-note">URL streaming video belum tersedia. Video Batch ID atau Video ID belum ditemukan.</div>}
+                    {streamUrl ? <AuthenticatedVideo className="visit-video-player" playsInline preload="metadata" src={streamUrl} /> : <div className="visit-empty-note">URL streaming video belum tersedia. Video Batch ID atau Video ID belum ditemukan.</div>}
                     <div className="visit-video-facts">
                       <div><span>Sumber koordinat</span><strong>{video.coordinateSource ?? "Tidak tersedia"}</strong></div>
                       <div><span>Kualitas koordinat</span><strong>{video.coordinateQuality?.status ?? "Belum dievaluasi"}</strong></div>

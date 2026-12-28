@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { AuthenticatedVideo } from "./AuthenticatedVideo";
 import { MapViewer } from "./MapViewer";
 import type { GpsAuditResult } from "./lib/api";
 import {
@@ -387,7 +388,7 @@ export function ReviewQueue({ user, auditId, auditStatus, onOpenMap, onOverrideS
                 {!selected.isActive && selected.reviewStatus !== "DECIDED" && <div className="review-archive-notice">Kasus ini diarsipkan oleh sinkronisasi dan tidak dapat diputuskan ulang.</div>}
                 {auditFinalized && <div className="review-archive-notice">Audit sudah diterbitkan. Semua perubahan dikunci.</div>}
                 {video && <>
-                  {batchId && videoId && <video className="review-video-player" controls preload="metadata" src={`/api/videos/batches/${encodeURIComponent(batchId)}/videos/${encodeURIComponent(videoId)}/stream`} />}
+                  {batchId && videoId && <AuthenticatedVideo className="review-video-player" preload="metadata" src={`/api/videos/batches/${encodeURIComponent(batchId)}/videos/${encodeURIComponent(videoId)}/stream`} />}
                   <div className="review-facts-grid">
                     <div><span>Nama file</span><strong>{video.filename ?? "—"}</strong></div>
                     <div><span>Waktu rekaman</span><strong>{formatDate(video.recordingTimestamp)}</strong></div>
