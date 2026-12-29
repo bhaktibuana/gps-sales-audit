@@ -1,6 +1,6 @@
 {
   "name": "@gps-audit/api",
-  "version": "1.7.44",
+  "version": "1.7.45",
   "private": true,
   "scripts": {
     "start": "nest start",
@@ -10,7 +10,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.build.json"
   },
   "dependencies": {
-    "@gps-audit/contracts": "1.7.44",
+    "@gps-audit/contracts": "1.7.45",
     "@nestjs/common": "^12.6.3",
     "@nestjs/core": "^12.6.3",
     "@nestjs/platform-express": "^12.6.3",

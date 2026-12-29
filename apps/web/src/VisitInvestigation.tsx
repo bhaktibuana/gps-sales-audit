@@ -496,7 +496,7 @@ export function VisitInvestigation({ gpsAudit, finalAudit = null, videoProcessin
                       <div><span>GPS stop match</span><strong>{video.gpsStopMatch?.status === "PASS" && scopeCanLink ? (video.gpsStopMatch.stopId ?? (video.gpsStopMatch.source === "VIDEO_LOCATION" ? "Video Location" : "PASS")) : "Tidak match"}</strong></div>
                     </div>
                     <div className="visit-visual-findings">
-                      {[{ label: "Poster", value: poster }, { label: "Manusia", value: human }, { label: "Konteks toko", value: shop }].map((finding) => <div key={finding.label}><span>{finding.label}</span><Badge status={finding.value?.status ?? "NOT_AVAILABLE"}/></div>)}
+                      {[{ label: "Poster", value: poster }, { label: "Manusia", value: human }, { label: "Konteks toko", value: shop }].map((finding) => <div key={finding.label}><span>{finding.label}</span><Badge status={finding.value?.status ?? "NOT_AVAILABLE"}/>{typeof finding.value?.confidence === "number" && !video.review?.reviewer?.simulated && <small title="Estimasi keyakinan model, bukan probabilitas akurasi terkalibrasi">Confidence: {(Math.max(0, Math.min(1, finding.value.confidence)) * 100).toFixed(0)}%</small>}</div>)}
                     </div>
                     {evidenceFrames.length > 0 && <div className="visit-frame-list"><span>Referensi frame bukti</span>{evidenceFrames.map((frame: string) => <code key={frame}>{frame}</code>)}</div>}
                     {video.review?.reviewer?.simulated && <div className="visit-cluster-note">SIMULATED: Mock Reviewer tidak melihat frame secara mandiri. Finding visual tetap REVIEW dan bukan keputusan validasi gambar.</div>}

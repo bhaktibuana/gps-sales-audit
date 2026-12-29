@@ -44,6 +44,7 @@ export interface AiEvidenceReviewResult {
   findings: {
     poster: {
       status: ReviewFindingStatus;
+      confidence: number;
       matchedReference: "banner_pb" | "poster_pb" | "poster_pl" | "NONE";
       physicalPlacement: "STORE_FIXTURE" | "VEHICLE_LIVERY" | "SCREEN_OR_PRINTED_IMAGE" | "UNCLEAR" | "NOT_VISIBLE";
       evidenceFrames: string[];
@@ -51,12 +52,14 @@ export interface AiEvidenceReviewResult {
     };
     human: {
       status: ReviewFindingStatus;
+      confidence: number;
       peopleObserved: number;
       evidenceFrames: string[];
       reason: string;
     };
     shop: {
       status: ReviewFindingStatus;
+      confidence: number;
       retailEnvironmentObserved: boolean;
       visualSignals: string[];
       evidenceFrames: string[];
@@ -122,6 +125,11 @@ SHOP RULES:
 - A branded vehicle, roadside scene, residential building, warehouse-like space, or poster alone is not sufficient evidence of a shop.
 - Do not require every signal; assess the whole set of provided frames.
 
+CONFIDENCE SCORE:
+- For each poster, human, and shop finding, return confidence as a number from 0.0 to 1.0 representing your self-assessed confidence that the assigned status is supported by the supplied frames.
+- Confidence is a qualitative model estimate, NOT a calibrated probability of correctness. Do not use it to change PASS/FAIL/REVIEW.
+- Base confidence on visual clarity, directness of evidence, and consistency across frames. Use lower confidence for partial occlusion, tiny/blurred evidence, or ambiguous context.
+
 DECISION POLICY — BE DECISIVE, NOT DEFAULT-TO-REVIEW:
 - Evaluate all supplied visit frames together. One clear frame is enough to PASS a criterion; do not require the evidence to appear in multiple frames.
 - HUMAN: if any supplied frame clearly shows a real person, return PASS and cite that frame. Do not return REVIEW merely because the person is small, partially turned, or not visible in every frame, provided at least one frame clearly shows a person. Return FAIL only when the sampled frames provide adequate views of the visit and no real person is present; use REVIEW only when image quality/occlusion makes presence genuinely impossible to determine.
@@ -144,6 +152,7 @@ const REVIEW_SCHEMA = {
       additionalProperties: false,
       properties: {
         status: { type: "string", enum: ["PASS", "FAIL", "REVIEW"] },
+        confidence: { type: "number", minimum: 0, maximum: 1 },
         matched_reference: { type: "string", enum: ["banner_pb", "poster_pb", "poster_pl", "NONE"] },
         physical_placement: {
           type: "string",
@@ -152,30 +161,32 @@ const REVIEW_SCHEMA = {
         evidence_frames: { type: "array", items: { type: "string" } },
         reason: { type: "string" },
       },
-      required: ["status", "matched_reference", "physical_placement", "evidence_frames", "reason"],
+      required: ["status", "confidence", "matched_reference", "physical_placement", "evidence_frames", "reason"],
     },
     human: {
       type: "object",
       additionalProperties: false,
       properties: {
         status: { type: "string", enum: ["PASS", "FAIL", "REVIEW"] },
+        confidence: { type: "number", minimum: 0, maximum: 1 },
         people_observed: { type: "integer" },
         evidence_frames: { type: "array", items: { type: "string" } },
         reason: { type: "string" },
       },
-      required: ["status", "people_observed", "evidence_frames", "reason"],
+      required: ["status", "confidence", "people_observed", "evidence_frames", "reason"],
     },
     shop: {
       type: "object",
       additionalProperties: false,
       properties: {
         status: { type: "string", enum: ["PASS", "FAIL", "REVIEW"] },
+        confidence: { type: "number", minimum: 0, maximum: 1 },
         retail_environment_observed: { type: "boolean" },
         visual_signals: { type: "array", items: { type: "string" } },
         evidence_frames: { type: "array", items: { type: "string" } },
         reason: { type: "string" },
       },
-      required: ["status", "retail_environment_observed", "visual_signals", "evidence_frames", "reason"],
+      required: ["status", "confidence", "retail_environment_observed", "visual_signals", "evidence_frames", "reason"],
     },
     summary: { type: "string" },
     limitations: { type: "array", items: { type: "string" } },
@@ -269,6 +280,7 @@ export class AiEvidenceReviewerService {
     const findings: AiEvidenceReviewResult["findings"] = {
       poster: {
         status: posterStatus,
+        confidence: 0,
         matchedReference: ["banner_pb", "poster_pb", "poster_pl"].includes(String(matchedReference))
           ? matchedReference as AiEvidenceReviewResult["findings"]["poster"]["matchedReference"]
           : "NONE",
@@ -278,6 +290,7 @@ export class AiEvidenceReviewerService {
       },
       human: {
         status: "REVIEW",
+        confidence: 0,
         peopleObserved,
         evidenceFrames: humanEvidence.slice(0, 8),
         reason: humanDetected
@@ -286,6 +299,7 @@ export class AiEvidenceReviewerService {
       },
       shop: {
         status: "REVIEW",
+        confidence: 0,
         retailEnvironmentObserved: false,
         visualSignals: [],
         evidenceFrames: candidateFrames.slice(0, 8),
@@ -451,6 +465,7 @@ export class AiEvidenceReviewerService {
     const findings = {
       poster: {
         status: parsed.poster.status as ReviewFindingStatus,
+        confidence: this.normalizeConfidence(parsed.poster.confidence),
         matchedReference: parsed.poster.matched_reference as AiEvidenceReviewResult["findings"]["poster"]["matchedReference"],
         physicalPlacement: parsed.poster.physical_placement as AiEvidenceReviewResult["findings"]["poster"]["physicalPlacement"],
         evidenceFrames: this.filterFrameIds(parsed.poster.evidence_frames, allowedFrameIds),
@@ -458,12 +473,14 @@ export class AiEvidenceReviewerService {
       },
       human: {
         status: parsed.human.status as ReviewFindingStatus,
+        confidence: this.normalizeConfidence(parsed.human.confidence),
         peopleObserved: Math.max(0, Math.min(100, Math.floor(Number(parsed.human.people_observed) || 0))),
         evidenceFrames: this.filterFrameIds(parsed.human.evidence_frames, allowedFrameIds),
         reason: String(parsed.human.reason),
       },
       shop: {
         status: parsed.shop.status as ReviewFindingStatus,
+        confidence: this.normalizeConfidence(parsed.shop.confidence),
         retailEnvironmentObserved: Boolean(parsed.shop.retail_environment_observed),
         visualSignals: Array.isArray(parsed.shop.visual_signals) ? parsed.shop.visual_signals.map(String).slice(0, 12) : [],
         evidenceFrames: this.filterFrameIds(parsed.shop.evidence_frames, allowedFrameIds),
@@ -694,6 +711,11 @@ export class AiEvidenceReviewerService {
     return `Review this sales visit evidence. Return only the required structured result.\n\nINPUT_CONTEXT_JSON:\n${JSON.stringify(context)}`;
   }
 
+  private normalizeConfidence(value: unknown): number {
+    if (typeof value !== "number" || !Number.isFinite(value)) return 0;
+    return Math.max(0, Math.min(1, value));
+  }
+
   private frameId(frame: EvidenceFrameInput, index: number): string {
     return `F${String(index + 1).padStart(2, "0")}@${Number(frame.frameTimeSeconds).toFixed(2)}s`;
   }
@@ -709,6 +731,7 @@ export class AiEvidenceReviewerService {
       if (!value[key] || !validStatuses.has(value[key].status)) {
         throw new Error(`Output GPT Reviewer tidak memiliki findings.${key}.status yang valid.`);
       }
+      if (typeof value[key].confidence !== "number" || !Number.isFinite(value[key].confidence) || value[key].confidence < 0 || value[key].confidence > 1) throw new Error(`Output GPT Reviewer tidak memiliki findings.${key}.confidence valid (0-1).`);
       if (typeof value[key].reason !== "string") throw new Error(`Output GPT Reviewer tidak memiliki findings.${key}.reason.`);
       if (!Array.isArray(value[key].evidence_frames)) throw new Error(`Output GPT Reviewer tidak memiliki findings.${key}.evidence_frames.`);
     }
