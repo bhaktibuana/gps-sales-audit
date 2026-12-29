@@ -380,7 +380,7 @@ export class VideoBatchService implements OnModuleInit, OnModuleDestroy {
       availableModels: this.aiEvidenceReviewer.getAvailableModels(),
       note: simulated
         ? "Mock Reviewer aktif. Tidak ada API eksternal atau biaya OpenAI; hasil hanya simulasi alur berdasarkan metadata Computer Vision."
-        : `OpenAI aktif menggunakan ${this.aiEvidenceReviewer.getModel()}. AI Review memproses hingga seluruh video eligible dalam batch; maksimal ${Math.max(1, Math.min(5, Number(process.env.AI_REVIEW_MAX_FRAMES ?? 5)))} frame bukti per video. MP4 utuh tidak dikirim ke OpenAI.`,
+        : `OpenAI aktif menggunakan ${this.aiEvidenceReviewer.getModel()}. AI Review memproses hingga seluruh video eligible dalam batch; maksimal ${Math.max(1, Math.min(8, Number(process.env.AI_REVIEW_MAX_FRAMES ?? 8)))} frame bukti per video. MP4 utuh tidak dikirim ke OpenAI.`,
     };
   }
 

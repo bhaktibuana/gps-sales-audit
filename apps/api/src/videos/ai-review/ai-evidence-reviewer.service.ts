@@ -83,9 +83,9 @@ export interface AiEvidenceReviewResult {
 const OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses";
 const REQUEST_TIMEOUT_MS = Math.max(30_000, Number(process.env.OPENAI_REVIEW_TIMEOUT_MS ?? 180_000));
 const DEFAULT_OPENAI_MODEL = "gpt-6-luna";
-const configuredMaxEvidenceFrames = Number(process.env.AI_REVIEW_MAX_FRAMES ?? 5);
+const configuredMaxEvidenceFrames = Number(process.env.AI_REVIEW_MAX_FRAMES ?? 8);
 const MAX_EVIDENCE_FRAMES = Number.isFinite(configuredMaxEvidenceFrames)
-  ? Math.max(1, Math.min(5, Math.floor(configuredMaxEvidenceFrames)))
+  ? Math.max(1, Math.min(8, Math.floor(configuredMaxEvidenceFrames)))
   : 5;
 export const AI_REVIEW_MODEL_CATALOG = [
   { id: "gpt-6-luna", label: "GPT-6 Luna", input: 0.1, output: 0.5 },
