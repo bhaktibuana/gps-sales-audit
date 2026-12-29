@@ -369,7 +369,7 @@ export class VideoBatchService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  getAiReviewConfiguration(): { configured: boolean; provider: string; simulated: boolean; model: string; note: string } {
+  getAiReviewConfiguration(): { configured: boolean; provider: string; simulated: boolean; model: string; availableModels: { id: string; label: string }[]; note: string } {
     const provider = this.aiEvidenceReviewer.getProvider();
     const simulated = this.aiEvidenceReviewer.isSimulated();
     return {
