@@ -377,18 +377,25 @@ export class VideoBatchService implements OnModuleInit, OnModuleDestroy {
       provider,
       simulated,
       model: this.aiEvidenceReviewer.getModel(),
+      availableModels: this.aiEvidenceReviewer.getAvailableModels(),
       note: simulated
         ? "Mock Reviewer aktif. Tidak ada API eksternal atau biaya OpenAI; hasil hanya simulasi alur berdasarkan metadata Computer Vision."
         : `OpenAI aktif menggunakan ${this.aiEvidenceReviewer.getModel()}. AI Review memproses hingga seluruh video eligible dalam batch; maksimal ${Math.max(1, Math.min(5, Number(process.env.AI_REVIEW_MAX_FRAMES ?? 5)))} frame bukti per video. MP4 utuh tidak dikirim ke OpenAI.`,
     };
   }
 
-  async startAiReview(batchId: string, requestedLimit?: number): Promise<Record<string, unknown>> {
+  async startAiReview(batchId: string, requestedLimit?: number, requestedModel?: string): Promise<Record<string, unknown>> {
     const manifest = await this.readManifest(batchId);
     if (!this.aiEvidenceReviewer.isConfigured()) {
       throw new ServiceUnavailableException(
         "AI Reviewer belum siap. Jika ingin menggunakan OpenAI, isi OPENAI_API_KEY atau ubah AI_PROVIDER=mock untuk mode simulasi.",
       );
+    }
+    const selectedModel = this.aiEvidenceReviewer.isSimulated()
+      ? this.aiEvidenceReviewer.getModel()
+      : (requestedModel?.trim() || this.aiEvidenceReviewer.getModel());
+    if (!this.aiEvidenceReviewer.isSimulated() && !this.aiEvidenceReviewer.isSupportedModel(selectedModel)) {
+      throw new BadRequestException("Model AI Review tidak didukung. Pilih salah satu model yang tersedia pada katalog.");
     }
     const unfinished = manifest.videos.filter((video) => video.status !== "COMPLETED");
     if (unfinished.length > 0) {
@@ -428,7 +435,7 @@ export class VideoBatchService implements OnModuleInit, OnModuleDestroy {
         const reviewRunId = randomUUID().replaceAll("-", "").slice(0, 8).toUpperCase();
         await this.aiReviewQueue!.addBulk(eligible.map((video) => ({
           name: "review-video-evidence",
-          data: { batchId, videoId: video.videoId },
+          data: { batchId, videoId: video.videoId, model: selectedModel },
           opts: {
             jobId: `${batchId}-${video.videoId}-AI-${reviewRunId}`,
             attempts: 2,
@@ -460,7 +467,7 @@ export class VideoBatchService implements OnModuleInit, OnModuleDestroy {
       failedWithoutComputerVision: withoutCv.length,
       provider: this.aiEvidenceReviewer.getProvider(),
       simulated: this.aiEvidenceReviewer.isSimulated(),
-      model: this.aiEvidenceReviewer.getModel(),
+      model: selectedModel,
       note: this.aiEvidenceReviewer.isSimulated()
         ? "Satu job Mock Reviewer dibuat untuk setiap video. Tidak ada panggilan API eksternal; hasil diberi label SIMULATED dan tidak boleh dipakai sebagai keputusan validasi final."
         : "Satu permintaan GPT dibuat untuk setiap video. Video MP4 utuh tidak dikirim; hanya JSON deteksi dan gambar evidence terpilih.",
@@ -709,7 +716,7 @@ export class VideoBatchService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async processAiReviewJob(job: Job<AiReviewJobData>): Promise<{ status: string }> {
-    const { batchId, videoId } = job.data;
+    const { batchId, videoId, model } = job.data;
     await this.updateBatch(batchId, (manifest) => {
       const video = manifest.videos.find((item) => item.videoId === videoId);
       if (!video) throw new Error(`Video ${videoId} tidak ditemukan pada batch ${batchId}.`);
@@ -741,7 +748,7 @@ export class VideoBatchService implements OnModuleInit, OnModuleDestroy {
         coordinate: video.coordinate,
         computerVision: video.computerVision as Record<string, unknown>,
         evidenceFrames,
-      });
+      }, model);
       await this.updateBatch(batchId, (current) => {
         const currentVideo = current.videos.find((item) => item.videoId === videoId);
         if (!currentVideo) return;

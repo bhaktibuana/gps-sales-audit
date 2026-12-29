@@ -87,9 +87,14 @@ const configuredMaxEvidenceFrames = Number(process.env.AI_REVIEW_MAX_FRAMES ?? 5
 const MAX_EVIDENCE_FRAMES = Number.isFinite(configuredMaxEvidenceFrames)
   ? Math.max(1, Math.min(5, Math.floor(configuredMaxEvidenceFrames)))
   : 5;
-const MODEL_PRICING_USD_PER_MILLION: Record<string, { input: number; output: number }> = {
-  "gpt-6-luna": { input: 0.1, output: 0.5 },
-};
+export const AI_REVIEW_MODEL_CATALOG = [
+  { id: "gpt-6-luna", label: "GPT-6 Luna", input: 0.1, output: 0.5 },
+  { id: "gpt-6.1-terra", label: "GPT-6.1 Terra", input: 1, output: 5 },
+  { id: "gpt-6.2-sol", label: "GPT-6.2 Sol", input: 2, output: 10 },
+  { id: "gpt-6.3-astra", label: "GPT-6.3 Astra", input: 8, output: 40 },
+] as const;
+const MODEL_PRICING_USD_PER_MILLION: Record<string, { input: number; output: number }> =
+  Object.fromEntries(AI_REVIEW_MODEL_CATALOG.map((model) => [model.id, { input: model.input, output: model.output }]));
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 
 const SYSTEM_PROMPT = `You are the visual evidence reviewer for a retail sales-visit audit in Indonesia.
@@ -214,9 +219,12 @@ export class AiEvidenceReviewerService {
       : (process.env.OPENAI_MODEL?.trim() || DEFAULT_OPENAI_MODEL);
   }
 
-  async review(input: AiEvidenceReviewInput): Promise<AiEvidenceReviewResult> {
+  getAvailableModels() { return AI_REVIEW_MODEL_CATALOG.map(({ id, label }) => ({ id, label })); }
+  isSupportedModel(model: string): boolean { return model === this.getModel() || AI_REVIEW_MODEL_CATALOG.some((item) => item.id === model); }
+
+  async review(input: AiEvidenceReviewInput, modelOverride?: string): Promise<AiEvidenceReviewResult> {
     if (this.isSimulated()) return this.reviewWithMock(input);
-    return this.reviewWithOpenAi(input);
+    return this.reviewWithOpenAi(input, modelOverride);
   }
 
   private reviewWithMock(input: AiEvidenceReviewInput): AiEvidenceReviewResult {
@@ -328,23 +336,18 @@ export class AiEvidenceReviewerService {
     };
   }
 
-  private async reviewWithOpenAi(input: AiEvidenceReviewInput): Promise<AiEvidenceReviewResult> {
+  private async reviewWithOpenAi(input: AiEvidenceReviewInput, modelOverride?: string): Promise<AiEvidenceReviewResult> {
     const apiKey = process.env.OPENAI_API_KEY?.trim();
     if (!apiKey) {
       throw new ServiceUnavailableException(
         "AI_PROVIDER=openai membutuhkan OPENAI_API_KEY. Ubah AI_PROVIDER=mock untuk pengujian gratis.",
       );
     }
-    if (!process.env.OPENAI_MODEL?.trim()) {
-      throw new ServiceUnavailableException(
-        "AI_PROVIDER=openai membutuhkan OPENAI_MODEL dengan nama model vision yang tersedia pada project API Anda.",
-      );
-    }
     if (!input.evidenceFrames.length) {
       throw new Error("Tidak ada evidence frame yang tersimpan untuk dikirim ke GPT Reviewer.");
     }
 
-    const model = this.getModel();
+    const model = modelOverride?.trim() || this.getModel();
     const validFrames = input.evidenceFrames.slice(0, MAX_EVIDENCE_FRAMES);
     const allowedFrameIds = new Set(validFrames.map((frame, index) => this.frameId(frame, index)));
     const inputContent: Array<Record<string, unknown>> = [

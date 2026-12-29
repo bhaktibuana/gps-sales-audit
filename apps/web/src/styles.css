@@ -3249,3 +3249,7 @@ select:disabled { cursor: not-allowed; opacity: .6; }
 .reuse-audit-actions { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:8px; }
 .reuse-audit-actions .button { white-space:nowrap; }
 @media(max-width:760px) { .reuse-audit-actions { justify-content:stretch; } .reuse-audit-actions .button { flex:1 1 100%; } }
+
+/* v1.7.37: AI Model Laboratory selector */
+.ai-model-selector { display:flex; flex-direction:column; gap:6px; min-width:220px; color:#526078; font-size:12px; font-weight:700; }
+.ai-model-selector select { min-height:38px; border:1px solid #dfe5ee; border-radius:8px; padding:8px 11px; background:#fff; color:#26344c; font:inherit; font-weight:600; }

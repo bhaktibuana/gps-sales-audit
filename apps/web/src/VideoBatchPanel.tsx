@@ -180,6 +180,8 @@ export function VideoBatchPanel({ onBatchChange, lenId, onLenIdChange, phase, on
   const [aiReviewConfigured, setAiReviewConfigured] = useState(false);
   const [aiReviewSimulated, setAiReviewSimulated] = useState(true);
   const [aiReviewModel, setAiReviewModel] = useState("mock-evidence-reviewer-v1");
+  const [availableAiModels, setAvailableAiModels] = useState<Array<{ id: string; label: string }>>([]);
+  const [selectedAiModel, setSelectedAiModel] = useState("");
   const [aiReviewNote, setAiReviewNote] = useState("Mock Reviewer aktif tanpa API key.");
   const createdInThisSessionRef = useRef(false);
   const [panelError, setPanelError] = useState<string | null>(null);
@@ -198,13 +200,15 @@ export function VideoBatchPanel({ onBatchChange, lenId, onLenIdChange, phase, on
     fetch("/api/videos/ai-review/config")
       .then(async (response) => {
         if (!response.ok) throw new Error(await readError(response));
-        return response.json() as Promise<{ configured: boolean; provider: string; simulated: boolean; model: string; note?: string }>;
+        return response.json() as Promise<{ configured: boolean; provider: string; simulated: boolean; model: string; availableModels?: Array<{ id: string; label: string }>; note?: string }>;
       })
       .then((payload) => {
         if (!cancelled) {
           setAiReviewConfigured(payload.configured === true);
           setAiReviewSimulated(payload.simulated === true);
           setAiReviewModel(payload.model || "mock-evidence-reviewer-v1");
+          setAvailableAiModels(payload.availableModels ?? []);
+          setSelectedAiModel(payload.model || "");
           setAiReviewNote(payload.note || "");
         }
       })
@@ -344,7 +348,7 @@ export function VideoBatchPanel({ onBatchChange, lenId, onLenIdChange, phase, on
       const response = await fetch(`/api/videos/batches/${encodeURIComponent(batch.batchId)}/ai-review`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(limit == null ? {} : { limit }),
+        body: JSON.stringify({ ...(limit == null ? {} : { limit }), ...(selectedAiModel ? { model: selectedAiModel } : {}) }),
       });
       if (!response.ok) throw new Error(await readError(response));
       await response.json();
@@ -439,6 +443,7 @@ export function VideoBatchPanel({ onBatchChange, lenId, onLenIdChange, phase, on
           {reusedMode && <div className="notice success batch-notice"><strong>Video dari Audit History aktif.</strong> Video dan hasil Computer Vision menggunakan batch reuse independen. {reusedAiReviewAvailable ? "Hasil AI Review juga menggunakan hasil tersimpan; tidak ada panggilan AI ulang." : "AI Review belum dijalankan pada batch ini dan siap diuji menggunakan model yang aktif."} Batch sumber tidak diubah.</div>}
           {!batch && <div className="notice error">Batch video belum ditemukan. Kembali ke tahap upload video dan kirim ZIP terlebih dahulu.</div>}
           {batch && (!reusedMode || !reusedAiReviewAvailable) && <div className="batch-actions">
+            {!aiReviewSimulated && availableAiModels.length > 0 && <label className="ai-model-selector"><span>Model AI Review</span><select value={selectedAiModel} onChange={(event) => setSelectedAiModel(event.target.value)} disabled={startingAiReview || isActive}><option value="">Gunakan model default server ({aiReviewModel})</option>{availableAiModels.map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}</select></label>}
             {aiReviewSimulated ? (
               <button className="button primary" disabled={isActive || startingAiReview || !aiReviewConfigured || batch.aiReviewSummary.queued > 0 || batch.aiReviewSummary.reviewing > 0 || !processingSettled || !batchLenMatches || batch.aiReviewSummary.notRequested === 0} onClick={() => void startAiReview()}>
                 {startingAiReview ? "Menyiapkan Reviewer..." : "Jalankan Mock Evidence Review"}

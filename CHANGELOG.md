@@ -1,3 +1,9 @@
+# v1.7.37
+
+- AI Model Laboratory: selectable reviewer model per AI Review run.
+- Per-job model pinning for deterministic queue execution.
+- Model pricing catalog for estimated API cost.
+
 ## v1.7.34
 - Make the navbar environment label configurable through `VITE_APP_ENV` at frontend build time (Development/Production).
 - Leave the login username field empty by default.

@@ -97,8 +97,8 @@ export class VideosController {
   }
 
   @Post("batches/:batchId/ai-review")
-  startAiReview(@Param("batchId") batchId: string, @Body("limit") limit?: number) {
-    return this.videoBatchService.startAiReview(batchId, limit);
+  startAiReview(@Param("batchId") batchId: string, @Body("limit") limit?: number, @Body("model") model?: string) {
+    return this.videoBatchService.startAiReview(batchId, limit, model);
   }
 
   @Get("batches/:batchId/ai-review-result")

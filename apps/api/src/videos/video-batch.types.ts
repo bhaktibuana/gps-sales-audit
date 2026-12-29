@@ -182,6 +182,7 @@ export interface VideoProcessingResult extends VideoBatchManifest {
 export interface AiReviewJobData {
   batchId: string;
   videoId: string;
+  model?: string;
 }
 
 export interface VideoJobData {
