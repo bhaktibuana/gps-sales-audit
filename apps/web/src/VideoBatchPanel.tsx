@@ -442,15 +442,15 @@ export function VideoBatchPanel({ onBatchChange, lenId, onLenIdChange, phase, on
         <div className="guided-review-panel">
           {reusedMode && <div className="notice success batch-notice"><strong>Video dari Audit History aktif.</strong> Video dan hasil Computer Vision menggunakan batch reuse independen. {reusedAiReviewAvailable ? "Hasil AI Review juga menggunakan hasil tersimpan; tidak ada panggilan AI ulang." : "AI Review belum dijalankan pada batch ini dan siap diuji menggunakan model yang aktif."} Batch sumber tidak diubah.</div>}
           {!batch && <div className="notice error">Batch video belum ditemukan. Kembali ke tahap upload video dan kirim ZIP terlebih dahulu.</div>}
-          {batch && (!reusedMode || !reusedAiReviewAvailable) && <div className="batch-actions">
+          {batch && (!reusedMode || !reusedAiReviewAvailable) && <div className="batch-actions ai-review-actions">
             {!aiReviewSimulated && availableAiModels.length > 0 && <label className="ai-model-selector"><span>Model AI Review</span><select value={selectedAiModel} onChange={(event) => setSelectedAiModel(event.target.value)} disabled={startingAiReview || isActive}><option value="">Gunakan model default server ({aiReviewModel})</option>{availableAiModels.map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}</select></label>}
             {aiReviewSimulated ? (
-              <button className="button primary" disabled={isActive || startingAiReview || !aiReviewConfigured || batch.aiReviewSummary.queued > 0 || batch.aiReviewSummary.reviewing > 0 || !processingSettled || !batchLenMatches || batch.aiReviewSummary.notRequested === 0} onClick={() => void startAiReview()}>
+              <button className="button primary ai-review-start-button" disabled={isActive || startingAiReview || !aiReviewConfigured || batch.aiReviewSummary.queued > 0 || batch.aiReviewSummary.reviewing > 0 || !processingSettled || !batchLenMatches || batch.aiReviewSummary.notRequested === 0} onClick={() => void startAiReview()}>
                 {startingAiReview ? "Menyiapkan Reviewer..." : "Jalankan Mock Evidence Review"}
               </button>
             ) : (
               <>
-                <button className="button primary" disabled={isActive || startingAiReview || !aiReviewConfigured || batch.aiReviewSummary.queued > 0 || batch.aiReviewSummary.reviewing > 0 || !processingSettled || !batchLenMatches || batch.aiReviewSummary.notRequested === 0} onClick={() => void startAiReview()}>
+                <button className="button primary ai-review-start-button" disabled={isActive || startingAiReview || !aiReviewConfigured || batch.aiReviewSummary.queued > 0 || batch.aiReviewSummary.reviewing > 0 || !processingSettled || !batchLenMatches || batch.aiReviewSummary.notRequested === 0} onClick={() => void startAiReview()}>
                   {startingAiReview ? "Menyiapkan AI Review..." : "Jalankan AI Review Semua Video"}
                 </button>
               </>

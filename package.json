@@ -1,6 +1,6 @@
 {
   "name": "gps-sales-audit",
-  "version": "1.7.37",
+  "version": "1.7.38",
   "private": true,
   "workspaces": [
     "apps/web",
