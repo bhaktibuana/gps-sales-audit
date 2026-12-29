@@ -3255,10 +3255,10 @@ select:disabled { cursor: not-allowed; opacity: .6; }
 .ai-model-selector select { min-height:38px; border:1px solid #dfe5ee; border-radius:8px; padding:8px 11px; background:#fff; color:#26344c; font:inherit; font-weight:600; }
 
 
-/* v1.7.38: align AI model selector and start-review button */
+/* v1.7.40: compact AI review action button */
 .guided-review-panel .ai-review-actions {
   display: grid;
-  grid-template-columns: minmax(280px, 1.15fr) minmax(280px, 1fr);
+  grid-template-columns: minmax(280px, 1fr) auto;
   align-items: end;
   gap: 18px;
 }
@@ -3266,26 +3266,38 @@ select:disabled { cursor: not-allowed; opacity: .6; }
   width: 100%;
   min-width: 0;
 }
-.guided-review-panel .ai-review-actions .ai-model-selector select,
-.guided-review-panel .ai-review-actions .ai-review-start-button {
+.guided-review-panel .ai-review-actions .ai-model-selector select {
   width: 100%;
   height: 76px;
   min-height: 76px;
   box-sizing: border-box;
   border-radius: 16px;
-}
-.guided-review-panel .ai-review-actions .ai-model-selector select {
   padding: 0 20px;
   font-size: 20px;
 }
 .guided-review-panel .ai-review-actions .ai-review-start-button {
-  padding: 0 24px;
-  font-size: 20px;
-  line-height: 1.25;
+  width: auto;
+  min-width: 0;
+  height: 48px;
+  min-height: 48px;
+  max-width: 100%;
+  box-sizing: border-box;
+  border-radius: 10px;
+  padding: 0 22px;
+  font-size: 15px;
+  line-height: 1;
+  white-space: nowrap;
+  justify-self: start;
+  align-self: end;
 }
 @media (max-width: 760px) {
   .guided-review-panel .ai-review-actions {
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;
   }
-}
+  .guided-review-panel .ai-review-actions .ai-review-start-button {
+    width: auto;
+    justify-self: stretch;
+    white-space: normal;
+  }
+}\n
