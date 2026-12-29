@@ -10,7 +10,7 @@ import {
 import { Queue, Worker, type Job } from "bullmq";
 import yauzl from "yauzl";
 import { createWriteStream } from "node:fs";
-import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, extname, join, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { Transform } from "node:stream";
@@ -225,10 +225,60 @@ export class VideoBatchService implements OnModuleInit, OnModuleDestroy {
     return this.toStatusResponse(await this.readManifest(batchId));
   }
 
+  async createReuseBatch(sourceBatchId: string, mode: "PROCESSING" | "AI_REVIEW"): Promise<Record<string, unknown>> {
+    const source = await this.readManifest(sourceBatchId);
+    const readiness = await this.getReuseReadiness(sourceBatchId) as Record<string, any>;
+    const canReuse = mode === "PROCESSING" ? readiness.canReuseProcessing === true : readiness.canReuseAiReview === true;
+    if (!canReuse) {
+      const reasons = mode === "PROCESSING" ? readiness.processingReasons : readiness.aiReviewReasons;
+      throw new BadRequestException(Array.isArray(reasons) && reasons.length ? reasons.join(" ") : "Batch sumber belum memenuhi syarat reuse.");
+    }
+
+    const targetBatchId = this.createBatchId();
+    const sourceRoot = resolve(this.getBatchDirectory(sourceBatchId));
+    const targetRoot = resolve(this.getBatchDirectory(targetBatchId));
+    const linkTree = async (from: string, to: string): Promise<void> => {
+      await mkdir(to, { recursive: true });
+      for (const entry of await readdir(from, { withFileTypes: true })) {
+        const sourcePath = join(from, entry.name);
+        const targetPath = join(to, entry.name);
+        if (entry.isDirectory()) await linkTree(sourcePath, targetPath);
+        else if (entry.isFile() && entry.name !== "video-processing.json") await link(sourcePath, targetPath);
+      }
+    };
+
+    try {
+      await linkTree(sourceRoot, targetRoot);
+      const now = new Date().toISOString();
+      const clone: VideoBatchManifest = {
+        ...source,
+        batchId: targetBatchId,
+        createdAt: now,
+        updatedAt: now,
+        reuseSourceBatchId: sourceBatchId,
+        reuseMode: mode,
+        aiReviewStartedAt: mode === "AI_REVIEW" ? source.aiReviewStartedAt : null,
+        aiReviewCompletedAt: mode === "AI_REVIEW" ? source.aiReviewCompletedAt : null,
+        aiReviewDurationMs: mode === "AI_REVIEW" ? source.aiReviewDurationMs : null,
+        videos: source.videos.map((video) => mode === "AI_REVIEW" ? { ...video } : {
+          ...video,
+          aiReviewStatus: "NOT_REQUESTED",
+          aiReview: null,
+          aiReviewError: null,
+        }),
+      };
+      await this.persistManifest(clone);
+      return { sourceBatchId, batchId: targetBatchId, mode, summary: clone.summary, aiReviewSummary: this.toStatusResponse(clone).aiReviewSummary };
+    } catch (error) {
+      await rm(targetRoot, { recursive: true, force: true });
+      throw new ServiceUnavailableException(`Gagal membuat batch reuse independen: ${this.errorMessage(error)}`);
+    }
+  }
+
   async getReuseReadiness(batchId: string): Promise<Record<string, unknown>> {
     const manifest = await this.readManifest(batchId);
     const pendingProcessing = manifest.videos.filter((video) => !["COMPLETED", "FAILED"].includes(video.status));
-    const pendingReview = manifest.videos.filter((video) => !["COMPLETED", "FAILED"].includes(video.aiReviewStatus ?? "NOT_REQUESTED"));
+    const incompleteReview = manifest.videos.filter((video) => video.aiReviewStatus !== "COMPLETED");
     const missingReviewPayload = manifest.videos.filter((video) => video.aiReviewStatus === "COMPLETED" && !video.aiReview);
     const missingFiles: string[] = [];
     const missingEvidenceFrames: string[] = [];
@@ -270,18 +320,23 @@ export class VideoBatchService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
-    const reasons: string[] = [];
-    if (manifest.videos.length === 0) reasons.push("Batch tidak memiliki video.");
-    if (pendingProcessing.length > 0) reasons.push(`${pendingProcessing.length} video masih dalam proses Video Processing.`);
-    if (pendingReview.length > 0) reasons.push(`${pendingReview.length} video belum memiliki status akhir AI Review.`);
-    if (missingReviewPayload.length > 0) reasons.push(`${missingReviewPayload.length} video berstatus AI Review selesai tetapi payload hasilnya tidak tersedia.`);
-    if (missingFiles.length > 0) reasons.push(`${missingFiles.length} file video sumber tidak ditemukan.`);
-    if (missingEvidenceFrames.length > 0) reasons.push(`${missingEvidenceFrames.length} frame evidence tidak tersedia.`);
+    const processingReasons: string[] = [];
+    if (manifest.videos.length === 0) processingReasons.push("Batch tidak memiliki video.");
+    if (pendingProcessing.length > 0) processingReasons.push(`${pendingProcessing.length} video masih dalam proses Video Processing.`);
+    if (missingFiles.length > 0) processingReasons.push(`${missingFiles.length} file video sumber tidak ditemukan.`);
+    if (missingEvidenceFrames.length > 0) processingReasons.push(`${missingEvidenceFrames.length} frame evidence tidak tersedia.`);
+    const aiReviewReasons = [...processingReasons];
+    if (incompleteReview.length > 0) aiReviewReasons.push(`${incompleteReview.length} video belum memiliki hasil AI Review COMPLETED.`);
+    if (missingReviewPayload.length > 0) aiReviewReasons.push(`${missingReviewPayload.length} video berstatus AI Review selesai tetapi payload hasilnya tidak tersedia.`);
 
     return {
       batchId,
-      canReuse: reasons.length === 0,
-      reasons,
+      canReuse: aiReviewReasons.length === 0,
+      canReuseProcessing: processingReasons.length === 0,
+      canReuseAiReview: aiReviewReasons.length === 0,
+      processingReasons,
+      aiReviewReasons,
+      reasons: aiReviewReasons,
       originalZipFilename: manifest.originalZipFilename,
       lenId: manifest.lenId,
       createdAt: manifest.createdAt,

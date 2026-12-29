@@ -163,11 +163,12 @@ interface VideoBatchPanelProps {
   onReviewSettled?: (ready: boolean) => void;
   initialBatchId?: string | null;
   reusedMode?: boolean;
+  reusedAiReviewAvailable?: boolean;
   auditId?: string | null;
   auditCompleted?: boolean;
 }
 
-export function VideoBatchPanel({ onBatchChange, lenId, onLenIdChange, phase, onContinueToReview, onContinueToFinal, onProcessingSettled, onReviewSettled, initialBatchId, reusedMode = false, auditId = null }: VideoBatchPanelProps) {
+export function VideoBatchPanel({ onBatchChange, lenId, onLenIdChange, phase, onContinueToReview, onContinueToFinal, onProcessingSettled, onReviewSettled, initialBatchId, reusedMode = false, reusedAiReviewAvailable = false, auditId = null }: VideoBatchPanelProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [batch, setBatch] = useState<VideoBatchStatus | null>(null);
@@ -435,9 +436,9 @@ export function VideoBatchPanel({ onBatchChange, lenId, onLenIdChange, phase, on
       )}
       {phase === "review" && (
         <div className="guided-review-panel">
-          {reusedMode && <div className="notice success batch-notice"><strong>Reuse Previous Audit aktif.</strong> Video, metadata, Computer Vision, dan AI Review menggunakan hasil batch sumber. Tidak ada upload, CV, atau panggilan AI ulang. Final Audit tetap memeriksa apakah tanggal rekaman video cocok dengan tanggal GPS audit baru.</div>}
+          {reusedMode && <div className="notice success batch-notice"><strong>Video dari Audit History aktif.</strong> Video dan hasil Computer Vision menggunakan batch reuse independen. {reusedAiReviewAvailable ? "Hasil AI Review juga menggunakan hasil tersimpan; tidak ada panggilan AI ulang." : "AI Review belum dijalankan pada batch ini dan siap diuji menggunakan model yang aktif."} Batch sumber tidak diubah.</div>}
           {!batch && <div className="notice error">Batch video belum ditemukan. Kembali ke tahap upload video dan kirim ZIP terlebih dahulu.</div>}
-          {batch && !reusedMode && <div className="batch-actions">
+          {batch && (!reusedMode || !reusedAiReviewAvailable) && <div className="batch-actions">
             {aiReviewSimulated ? (
               <button className="button primary" disabled={isActive || startingAiReview || !aiReviewConfigured || batch.aiReviewSummary.queued > 0 || batch.aiReviewSummary.reviewing > 0 || !processingSettled || !batchLenMatches || batch.aiReviewSummary.notRequested === 0} onClick={() => void startAiReview()}>
                 {startingAiReview ? "Menyiapkan Reviewer..." : "Jalankan Mock Evidence Review"}

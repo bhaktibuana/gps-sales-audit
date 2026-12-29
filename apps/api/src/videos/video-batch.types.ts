@@ -113,6 +113,8 @@ export interface VideoBatchManifest {
   evidenceDeletedAt?: string | null;
   evidenceDeletedBy?: string | null;
   evidenceDeletedFileCount?: number;
+  reuseSourceBatchId?: string;
+  reuseMode?: "PROCESSING" | "AI_REVIEW";
   status: VideoBatchStatus;
   summary: {
     total: number;

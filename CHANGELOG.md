@@ -725,3 +725,9 @@
 - Moved decision history into a full-width collapsed card below the detail/form row.
 - Kept the investigation map full-width beneath history and preserved existing behavior.
 - Responsive layouts stack detail and form cards on narrower screens.
+
+## [1.7.36] - 2026-12-29
+### Added
+- Dual-action Audit History video reuse: reuse through completed Video Processing to run a fresh AI Review, or reuse through completed AI Review with its saved result.
+- Independent reuse batch manifests with hard-linked source video/evidence assets, preserving source audit and batch results.
+- Separate readiness checks for Video Processing reuse and completed AI Review reuse.

@@ -309,6 +309,10 @@ export async function getAuditRun(auditId: string): Promise<AuditRunRecord> {
 export interface VideoBatchReuseReadiness {
   batchId: string;
   canReuse: boolean;
+  canReuseProcessing: boolean;
+  canReuseAiReview: boolean;
+  processingReasons: string[];
+  aiReviewReasons: string[];
   reasons: string[];
   originalZipFilename: string;
   lenId: string | null;
@@ -324,6 +328,13 @@ export interface VideoBatchReuseReadiness {
 export async function getVideoBatchReuseReadiness(batchId: string): Promise<VideoBatchReuseReadiness> {
   const response = await fetch(`/api/videos/batches/${encodeURIComponent(batchId)}/reuse-readiness`);
   return readApiPayload<VideoBatchReuseReadiness>(response, "Gagal memeriksa kesiapan reuse video");
+}
+
+export async function createVideoBatchReuse(batchId: string, mode: "PROCESSING" | "AI_REVIEW"): Promise<{ sourceBatchId: string; batchId: string; mode: "PROCESSING" | "AI_REVIEW" }> {
+  const response = await fetch(`/api/videos/batches/${encodeURIComponent(batchId)}/reuse`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode }),
+  });
+  return readApiPayload(response, "Gagal menggunakan ulang video dari Audit History");
 }
 
 export async function getAuditArtifact<T>(auditId: string, key: string): Promise<T> {

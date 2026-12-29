@@ -30,6 +30,7 @@ import {
   type ImportResult,
   type AuditRunRecord,
   getVideoBatchReuseReadiness,
+  createVideoBatchReuse,
 } from "./lib/api";
 
 type Section = "overview" | "imports" | "audit" | "reviewQueue" | "investigation" | "history" | "map" | "report" | "settings";
@@ -117,12 +118,13 @@ function App() {
   const [auditLoading, setAuditLoading] = useState(false);
   const [latestVideoBatchId, setLatestVideoBatchId] = useState<string | null>(null);
   const [reusedVideoBatch, setReusedVideoBatch] = useState(false);
+  const [reusedAiReviewAvailable, setReusedAiReviewAvailable] = useState(false);
   const [reusedSourceAuditId, setReusedSourceAuditId] = useState<string | null>(null);
   const [reuseLoadingAuditId, setReuseLoadingAuditId] = useState<string | null>(null);
   const [reuseModalOpen, setReuseModalOpen] = useState(false);
   const [reuseSearch, setReuseSearch] = useState("");
   const [reusePage, setReusePage] = useState(1);
-  const [reuseCandidates, setReuseCandidates] = useState<AuditRunRecord[]>([]);
+  const [reuseCandidates, setReuseCandidates] = useState<Array<AuditRunRecord & { reuseProcessingReady?: boolean; reuseAiReviewReady?: boolean }>>([]);
   const [reuseTotal, setReuseTotal] = useState(0);
   const [reuseModalLoading, setReuseModalLoading] = useState(false);
   const [reuseModalError, setReuseModalError] = useState<string | null>(null);
@@ -379,6 +381,7 @@ function App() {
     setFocusVideoId(null);
     setLatestVideoBatchId(null);
     setReusedVideoBatch(false);
+    setReusedAiReviewAvailable(false);
     setReusedSourceAuditId(null);
     setVideoProcessing(null);
     setVideoValidation(null);
@@ -401,6 +404,7 @@ function App() {
   const handleVideoBatchChange = useCallback((batchId: string | null) => {
     setLatestVideoBatchId(batchId);
     setReusedVideoBatch(false);
+    setReusedAiReviewAvailable(false);
     setReusedSourceAuditId(null);
     if (!batchId) return;
     setFinalAudit(null);
@@ -458,6 +462,7 @@ function App() {
             sourceAuditId: reusedSourceAuditId,
             sourceBatchId: batchId,
             sourceLenId: data?.lenId ?? null,
+            reuseMode: reusedAiReviewAvailable ? "AI_REVIEW" : "PROCESSING",
           },
         } : data;
         setVideoValidation(auditScopedValidation as Record<string, any>);
@@ -497,22 +502,22 @@ function App() {
       const eligible = auditRuns.filter((item) =>
         item.videoBatchId &&
         item.auditId !== activeAuditIdRef.current &&
-        ["AI_REVIEW_COMPLETED", "FINALIZED"].includes(item.status)
+        ["VIDEO_PROCESSING", "AI_REVIEW_COMPLETED", "FINALIZED"].includes(item.status)
       );
 
       // Check readiness in small concurrent groups to avoid flooding the API.
-      const ready: AuditRunRecord[] = [];
+      const ready: Array<AuditRunRecord & { reuseProcessingReady?: boolean; reuseAiReviewReady?: boolean }> = [];
       for (let index = 0; index < eligible.length; index += 8) {
         const group = eligible.slice(index, index + 8);
         const checks = await Promise.all(group.map(async (item) => {
           try {
             const readiness = await getVideoBatchReuseReadiness(item.videoBatchId!);
-            return readiness.canReuse ? item : null;
+            return readiness.canReuseProcessing ? { ...item, reuseProcessingReady: true, reuseAiReviewReady: readiness.canReuseAiReview } : null;
           } catch {
             return null;
           }
         }));
-        ready.push(...checks.filter((item): item is AuditRunRecord => item !== null));
+        ready.push(...checks.filter((item): item is AuditRunRecord & { reuseProcessingReady: boolean; reuseAiReviewReady: boolean } => item !== null));
       }
 
       setReuseCandidates(ready);
@@ -533,24 +538,28 @@ function App() {
     void loadReuseCandidates(1, reuseSearch);
   }
 
-  async function handleReusePreviousAudit(source: AuditRunRecord) {
+  async function handleReusePreviousAudit(source: AuditRunRecord, mode: "PROCESSING" | "AI_REVIEW") {
     if (!source.videoBatchId) return;
     setReuseLoadingAuditId(source.auditId);
     setError(null);
     setStorageWarning(null);
     try {
       const readiness = await getVideoBatchReuseReadiness(source.videoBatchId);
-      if (!readiness.canReuse) {
-        throw new Error(readiness.reasons.join(" ") || "Batch video belum memenuhi syarat reuse.");
+      const ready = mode === "PROCESSING" ? readiness.canReuseProcessing : readiness.canReuseAiReview;
+      if (!ready) {
+        const reasons = mode === "PROCESSING" ? readiness.processingReasons : readiness.aiReviewReasons;
+        throw new Error(reasons.join(" ") || "Batch video belum memenuhi syarat reuse.");
       }
+      const reused = await createVideoBatchReuse(source.videoBatchId, mode);
       const targetAuditId = activeAuditIdRef.current ?? await ensureActiveAudit();
       const updated = await updateAuditRun(targetAuditId, {
-        videoBatchId: source.videoBatchId,
-        status: "VIDEO_PROCESSING",
+        videoBatchId: reused.batchId,
+        status: mode === "AI_REVIEW" ? "AI_REVIEW_COMPLETED" : "VIDEO_PROCESSING",
       });
       setAuditHistory((current) => [updated, ...current.filter((item) => item.auditId !== updated.auditId)]);
-      setLatestVideoBatchId(source.videoBatchId);
+      setLatestVideoBatchId(reused.batchId);
       setReusedVideoBatch(true);
+      setReusedAiReviewAvailable(mode === "AI_REVIEW");
       setReusedSourceAuditId(source.auditId);
       setFinalAudit(null);
       setVideoProcessing(null);
@@ -561,15 +570,19 @@ function App() {
         await appendAuditEvent(targetAuditId, "VIDEO_BATCH_REUSED", "Video batch digunakan kembali dari audit sebelumnya.", {
           sourceAuditId: source.auditId,
           sourceVideoBatchId: source.videoBatchId,
+          reusedVideoBatchId: reused.batchId,
+          reuseMode: mode,
           sourceLenId: source.lenId,
           videoCount: readiness.summary.total,
         });
       } catch (cause) {
         setStorageWarning(`Batch berhasil direuse, tetapi audit trail gagal disimpan: ${cause instanceof Error ? cause.message : String(cause)}`);
       }
-      setWorkflowStep("review");
+      setWorkflowStep(mode === "PROCESSING" ? "videos" : "review");
       setReuseModalOpen(false);
-      setSuccess(`Berhasil menggunakan ${readiness.summary.total} video dari ${source.auditId}. Video Processing dan AI Review tidak dijalankan ulang.`);
+      setSuccess(mode === "PROCESSING"
+        ? `Berhasil menggunakan ${readiness.summary.total} video dan hasil Computer Vision dari ${source.auditId}. AI Review siap dijalankan ulang.`
+        : `Berhasil menggunakan ${readiness.summary.total} video beserta hasil AI Review dari ${source.auditId}.`);
       void refreshAuditHistory(historySearch);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Video dari audit sebelumnya tidak dapat digunakan.");
@@ -606,6 +619,7 @@ function App() {
         setFinalAudit(null);
         setLatestVideoBatchId(null);
         setReusedVideoBatch(false);
+        setReusedAiReviewAvailable(false);
         setReusedSourceAuditId(null);
         setVideoProcessing(null);
         setVideoValidation(null);
@@ -638,6 +652,7 @@ function App() {
         setFinalAudit(null);
         setLatestVideoBatchId(null);
         setReusedVideoBatch(false);
+        setReusedAiReviewAvailable(false);
         setReusedSourceAuditId(null);
         setVideoProcessing(null);
         setVideoValidation(null);
@@ -854,6 +869,7 @@ function App() {
       const reuseEvent = record.events?.find((event) => event.type === "VIDEO_BATCH_REUSED");
       const reuseMetadata = validationResult?.reuse as Record<string, unknown> | undefined;
       setReusedVideoBatch(Boolean(reuseEvent || reuseMetadata));
+      setReusedAiReviewAvailable(Boolean(reuseEvent && (reuseEvent.details?.reuseMode === "AI_REVIEW" || ["AI_REVIEW_COMPLETED", "FINALIZED"].includes(record.status)) || reuseMetadata?.reuseMode === "AI_REVIEW"));
       const eventSourceAuditId = reuseEvent?.details?.sourceAuditId;
       const artifactSourceAuditId = reuseMetadata?.sourceAuditId;
       setReusedSourceAuditId(typeof eventSourceAuditId === "string" ? eventSourceAuditId : typeof artifactSourceAuditId === "string" ? artifactSourceAuditId : null);
@@ -974,18 +990,21 @@ function App() {
               </div>}
               {reuseModalOpen && <div className="reuse-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setReuseModalOpen(false); }}>
                 <section className="reuse-modal" role="dialog" aria-modal="true" aria-labelledby="reuse-modal-title">
-                  <header className="reuse-modal-header"><div><h3 id="reuse-modal-title">Pilih video dari Audit History</h3><p>Hanya audit dengan video, hasil AI Review, dan evidence yang masih tersedia ditampilkan.</p></div><button className="icon-button" type="button" aria-label="Tutup" onClick={() => setReuseModalOpen(false)}>×</button></header>
+                  <header className="reuse-modal-header"><div><h3 id="reuse-modal-title">Pilih video dari Audit History</h3><p>Pilih apakah akan menguji ulang AI Review dari hasil Computer Vision, atau menggunakan hasil AI Review yang sudah tersimpan.</p></div><button className="icon-button" type="button" aria-label="Tutup" onClick={() => setReuseModalOpen(false)}>×</button></header>
                   <div className="reuse-modal-search"><input value={reuseSearch} placeholder="Cari Audit ID, nama sopir, sales, atau LEN..." onChange={(event) => { setReuseSearch(event.target.value); setReusePage(1); }} onKeyDown={(event) => { if (event.key === "Enter") void loadReuseCandidates(1, reuseSearch); }}/><button className="button secondary small" type="button" onClick={() => { setReusePage(1); void loadReuseCandidates(1, reuseSearch); }}>Cari</button></div>
                   <div className="reuse-modal-list">
                     {reuseModalLoading ? <p className="muted">Memeriksa ketersediaan video dan evidence...</p> : reuseModalError ? <div className="notice error">{reuseModalError}</div> : reuseCandidates.length === 0 ? <p className="muted">Tidak ada audit yang memenuhi syarat pada hasil pencarian ini.</p> : reuseCandidates.slice((reusePage - 1) * 25, reusePage * 25).map((item) => <div className="reuse-audit-row" key={item.auditId}>
                       <div><strong>{item.auditId}</strong><small>{item.driverName ? `${item.driverName} · ` : ""}{item.salesName || "Sales tidak diketahui"} · {item.lenName || item.lenId || "LEN tidak diketahui"} · {item.auditDate || "Tanggal tidak diketahui"}</small><small>{item.videoBatchId}</small></div>
-                      <button className="button secondary small" type="button" disabled={Boolean(reuseLoadingAuditId)} onClick={() => void handleReusePreviousAudit(item)}>{reuseLoadingAuditId === item.auditId ? "Memeriksa..." : "Gunakan video"}</button>
+                      <div className="reuse-audit-actions">
+                        <button className="button secondary small" type="button" disabled={Boolean(reuseLoadingAuditId) || !item.reuseProcessingReady} onClick={() => void handleReusePreviousAudit(item, "PROCESSING")}>{reuseLoadingAuditId === item.auditId ? "Menyiapkan..." : "Sampai Video Processing"}</button>
+                        <button className="button primary small" type="button" disabled={Boolean(reuseLoadingAuditId) || !item.reuseAiReviewReady} onClick={() => void handleReusePreviousAudit(item, "AI_REVIEW")}>Sampai AI Review</button>
+                      </div>
                     </div>)}
                   </div>
                   <footer className="reuse-modal-footer"><span>Halaman {reusePage} · {reuseTotal.toLocaleString("id-ID")} audit memenuhi syarat</span><div><button className="button secondary small" type="button" disabled={reusePage <= 1 || reuseModalLoading} onClick={() => setReusePage((current) => Math.max(1, current - 1))}>Sebelumnya</button><button className="button secondary small" type="button" disabled={reusePage * 25 >= reuseTotal || reuseModalLoading} onClick={() => setReusePage((current) => current + 1)}>Berikutnya</button></div></footer>
                 </section>
               </div>}
-              <VideoBatchPanel onBatchChange={handleVideoBatchChange} initialBatchId={latestVideoBatchId} lenId={gpsLenId} onLenIdChange={setGpsLenId} phase="upload" auditId={activeAuditIdRef.current} auditCompleted={historyProgress[activeAuditIdRef.current ?? ""] === true} reusedMode={reusedVideoBatch} onContinueToReview={() => setWorkflowStep("review")} onContinueToFinal={() => setWorkflowStep("final")} onProcessingSettled={handleVideoProcessingSettled} onReviewSettled={handleVideoReviewSettled}/>
+              <VideoBatchPanel onBatchChange={handleVideoBatchChange} initialBatchId={latestVideoBatchId} lenId={gpsLenId} onLenIdChange={setGpsLenId} phase="upload" auditId={activeAuditIdRef.current} auditCompleted={historyProgress[activeAuditIdRef.current ?? ""] === true} reusedMode={reusedVideoBatch} reusedAiReviewAvailable={reusedAiReviewAvailable} onContinueToReview={() => setWorkflowStep("review")} onContinueToFinal={() => setWorkflowStep("final")} onProcessingSettled={handleVideoProcessingSettled} onReviewSettled={handleVideoReviewSettled}/>
               </div>
               <div className="guided-stage-actions"><button className="button secondary" onClick={() => setWorkflowStep("gps")}>← Kembali ke GPS Audit</button></div>
             </div>
@@ -994,7 +1013,7 @@ function App() {
           {workflowStep === "review" && (
             <div className="guided-stage">
               <div className="guided-stage-intro"><span className="guided-stage-icon">04</span><div><h2>AI Evidence Review</h2><p>Periksa bukti visual berdasarkan frame terpilih dan hasil deteksi. AI Review tidak memutuskan customer match atau geofence; keputusan integrasi dilakukan pada Final Audit.</p></div></div>
-              <VideoBatchPanel onBatchChange={handleVideoBatchChange} initialBatchId={latestVideoBatchId} lenId={gpsLenId} onLenIdChange={setGpsLenId} phase="review" auditId={activeAuditIdRef.current} auditCompleted={historyProgress[activeAuditIdRef.current ?? ""] === true} reusedMode={reusedVideoBatch} onContinueToReview={() => setWorkflowStep("review")} onContinueToFinal={() => setWorkflowStep("final")} onProcessingSettled={handleVideoProcessingSettled} onReviewSettled={handleVideoReviewSettled}/>
+              <VideoBatchPanel onBatchChange={handleVideoBatchChange} initialBatchId={latestVideoBatchId} lenId={gpsLenId} onLenIdChange={setGpsLenId} phase="review" auditId={activeAuditIdRef.current} auditCompleted={historyProgress[activeAuditIdRef.current ?? ""] === true} reusedMode={reusedVideoBatch} reusedAiReviewAvailable={reusedAiReviewAvailable} onContinueToReview={() => setWorkflowStep("review")} onContinueToFinal={() => setWorkflowStep("final")} onProcessingSettled={handleVideoProcessingSettled} onReviewSettled={handleVideoReviewSettled}/>
               <div className="guided-stage-actions"><button className="button secondary" onClick={() => setWorkflowStep("videos")}>← Kembali ke video</button></div>
             </div>
           )}

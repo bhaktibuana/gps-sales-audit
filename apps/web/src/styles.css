@@ -3243,3 +3243,9 @@ select:disabled { cursor: not-allowed; opacity: .6; }
   border-radius: 8px;
 }
 .batch-evidence-image-error { color: #b45309; }
+
+
+/* v1.7.36: dual-action Audit History reuse rows */
+.reuse-audit-actions { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:8px; }
+.reuse-audit-actions .button { white-space:nowrap; }
+@media(max-width:760px) { .reuse-audit-actions { justify-content:stretch; } .reuse-audit-actions .button { flex:1 1 100%; } }

@@ -116,6 +116,12 @@ export class VideosController {
     return this.videoBatchService.getReuseReadiness(batchId);
   }
 
+  @Post("batches/:batchId/reuse")
+  createVideoBatchReuse(@Param("batchId") batchId: string, @Body("mode") mode: "PROCESSING" | "AI_REVIEW") {
+    if (mode !== "PROCESSING" && mode !== "AI_REVIEW") throw new BadRequestException("Mode reuse tidak valid.");
+    return this.videoBatchService.createReuseBatch(batchId, mode);
+  }
+
   @Get("batches/:batchId/result")
   getVideoBatchResult(@Param("batchId") batchId: string) {
     return this.videoBatchService.getBatchResult(batchId);
