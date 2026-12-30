@@ -11,6 +11,7 @@ import {
   saveReviewCaseOverrides,
   saveReviewCaseCustomerLink,
   finalizeAudit,
+  reopenAudit,
   type AuthUser,
   type ReviewCaseRecord,
   type ReviewQueueSummary,
@@ -128,6 +129,19 @@ export function ReviewQueue({ user, auditId, auditStatus, onOpenMap, onOverrideS
       onAuditFinalized?.(finalizedRecord);
       setNotice("Audit berhasil diterbitkan. Seluruh keputusan dan data audit sekarang terkunci.");
     } catch (err) { setError(err instanceof Error ? err.message : "Gagal menerbitkan audit."); }
+    finally { setFinalizingAudit(false); }
+  }
+
+  async function reopenPublishedAudit() {
+    if (!auditId || !window.confirm("Buka kembali audit yang sudah diterbitkan? Kunci audit akan dilepas sehingga keputusan dan data investigasi dapat diedit. Riwayat penerbitan tetap disimpan.")) return;
+    setFinalizingAudit(true); setError(null); setNotice(null);
+    try {
+      const reopenedRecord = await reopenAudit(auditId);
+      setAuditFinalized(false);
+      onAuditFinalized?.(reopenedRecord);
+      setNotice("Audit berhasil dibuka kembali. Data investigasi sekarang dapat dikoreksi. Terbitkan ulang setelah selesai.");
+      await refresh();
+    } catch (err) { setError(err instanceof Error ? err.message : "Gagal membuka kembali audit."); }
     finally { setFinalizingAudit(false); }
   }
 
@@ -317,7 +331,7 @@ export function ReviewQueue({ user, auditId, auditStatus, onOpenMap, onOverrideS
       <div className="page-heading review-page-heading">
         <div><p className="eyebrow">HUMAN-IN-THE-LOOP</p><h1>Investigasi Temuan</h1><p className="muted">Periksa seluruh temuan pada batch ini, koreksi kriteria berdasarkan bukti, lalu gunakan keputusan efektif untuk laporan audit.</p></div>
         <div className="review-heading-actions">
-          {canDecide && auditId && finalAudit && <button className="button primary" onClick={() => void publishAudit()} disabled={finalizingAudit || auditFinalized}>{auditFinalized ? "Audit Diterbitkan" : finalizingAudit ? "Menerbitkan..." : "Terbitkan Final Audit"}</button>}
+          {canDecide && auditId && finalAudit && (auditFinalized ? <button className="button secondary" onClick={() => void reopenPublishedAudit()} disabled={finalizingAudit}>{finalizingAudit ? "Membuka kembali..." : "Buka Kembali untuk Koreksi"}</button> : <button className="button primary" onClick={() => void publishAudit()} disabled={finalizingAudit}>{finalizingAudit ? "Menerbitkan..." : "Terbitkan Final Audit"}</button>)}
           <button className="button secondary" onClick={() => void refresh()} disabled={loading}>{loading ? "Memuat..." : "↻ Refresh"}</button>
         </div>
       </div>

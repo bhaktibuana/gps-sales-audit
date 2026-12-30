@@ -75,6 +75,16 @@ export class AuditsController {
   }
 
   @UseGuards(SessionAuthGuard)
+  @Post(":auditId/reopen")
+  reopen(@Param("auditId") auditId: string, @Req() request: AuthenticatedRequest) {
+    const user = request.authUser;
+    if (!user || !["ADMIN", "SUPERVISOR"].includes(user.role)) {
+      throw new ForbiddenException("Hanya Supervisor atau Admin yang dapat membuka kembali audit.");
+    }
+    return this.audits.reopenAudit(auditId, { userId: user.userId, fullName: user.fullName, role: user.role });
+  }
+
+  @UseGuards(SessionAuthGuard)
   @Post(":auditId/review-cases/sync")
   syncReviewCases(@Param("auditId") auditId: string, @Req() request: AuthenticatedRequest) {
     if (!request.authUser || !["ADMIN", "SUPERVISOR"].includes(request.authUser.role)) {

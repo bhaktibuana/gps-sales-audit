@@ -509,6 +509,11 @@ export async function finalizeAudit(auditId: string): Promise<AuditRunRecord> {
   return readApiPayload<AuditRunRecord>(response, "Gagal menerbitkan audit");
 }
 
+export async function reopenAudit(auditId: string): Promise<AuditRunRecord> {
+  const response = await fetch(`/api/audits/${encodeURIComponent(auditId)}/reopen`, { method: "POST", headers: authHeaders() });
+  return readApiPayload<AuditRunRecord>(response, "Gagal membuka kembali audit");
+}
+
 export async function syncAuditReviewCases(auditId: string): Promise<{ auditId: string; synchronized: boolean }> {
   const response = await fetch(`/api/audits/${encodeURIComponent(auditId)}/review-cases/sync`, { method: "POST", headers: authHeaders() });
   return readApiPayload(response, "Gagal menyiapkan kasus Human Review");

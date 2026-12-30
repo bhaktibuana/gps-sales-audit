@@ -442,6 +442,26 @@ export class AuditPersistenceService implements OnModuleDestroy {
     return this.get(auditId);
   }
 
+  async reopenAudit(auditId: string, actor: { userId: string; fullName: string; role: string }) {
+    await this.ensureSchema();
+    const client = await this.getPool().connect();
+    try {
+      await client.query("BEGIN");
+      const runResult = await client.query("SELECT * FROM audit_runs WHERE audit_id = $1 FOR UPDATE", [auditId]);
+      const run = runResult.rows[0];
+      if (!run) throw new NotFoundException("Audit tidak ditemukan.");
+      if (run.status !== "FINALIZED") throw new BadRequestException("Audit belum diterbitkan atau sudah dalam status dapat diedit.");
+      await client.query("UPDATE audit_runs SET status = 'DRAFT', completed_at = NULL, updated_at = NOW() WHERE audit_id = $1", [auditId]);
+      await client.query(
+        `INSERT INTO audit_events (audit_id, event_type, message, details) VALUES ($1, 'AUDIT_REOPENED', $2, $3::jsonb)`,
+        [auditId, `Audit dibuka kembali untuk koreksi oleh ${actor.fullName}.`, JSON.stringify({ actorUserId: actor.userId, actorRole: actor.role, previousStatus: run.status })],
+      );
+      await client.query("COMMIT");
+    } catch (error) { await client.query("ROLLBACK"); throw error; }
+    finally { client.release(); }
+    return this.get(auditId);
+  }
+
   async saveArtifact(auditId: string, artifactKey: string, input: { filename?: string; data?: unknown }) {
     await this.ensureSchema();
     const auditRun = await this.findRun(auditId);
