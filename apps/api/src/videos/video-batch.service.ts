@@ -85,8 +85,36 @@ export class VideoBatchService implements OnModuleInit, OnModuleDestroy {
       await this.removeFileQuietly(file.path);
       throw error;
     }
-    const gpsAuditDate = typeof auditRun.auditDate === "string" ? auditRun.auditDate.slice(0, 10) : "";
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(gpsAuditDate)) { await this.removeFileQuietly(file.path); throw new BadRequestException("Tanggal GPS dari Step 2 tidak tersedia pada Audit Run aktif. Video tidak diproses."); }
+    // Step 2 persists the canonical GPS result as an artifact. It is the
+    // authoritative source for video-date validation; audit_runs.audit_date
+    // is only a denormalized history field and can be empty or stale.
+    let gpsAuditDate = "";
+    try {
+      const gpsArtifact = await this.audits.readArtifact(auditId, "gps-audit") as {
+        summary?: { date?: unknown };
+      };
+      const artifactDate = typeof gpsArtifact?.summary?.date === "string"
+        ? gpsArtifact.summary.date.slice(0, 10)
+        : "";
+      if (/^\d{4}-\d{2}-\d{2}$/.test(artifactDate) && !Number.isNaN(Date.parse(`${artifactDate}T00:00:00.000Z`))) {
+        gpsAuditDate = artifactDate;
+      }
+    } catch {
+      // Older audit records may have no GPS artifact; use their saved audit date.
+    }
+    if (!gpsAuditDate) {
+      const savedDate = typeof auditRun.auditDate === "string" ? auditRun.auditDate.slice(0, 10) : "";
+      if (/^\d{4}-\d{2}-\d{2}$/.test(savedDate) && !Number.isNaN(Date.parse(`${savedDate}T00:00:00.000Z`))) {
+        gpsAuditDate = savedDate;
+      }
+    }
+    if (!gpsAuditDate) {
+      await this.removeFileQuietly(file.path);
+      throw new BadRequestException("Tanggal GPS tidak ditemukan pada hasil GPS Audit Step 2 (summary.date) maupun Audit History. Pastikan GPS Audit sudah tersimpan, lalu coba kembali.");
+    }
+    if (auditRun.auditDate !== gpsAuditDate) {
+      await this.audits.update(auditId, { auditDate: gpsAuditDate });
+    }
 
     const batchId = this.createBatchId();
     const batchDirectory = this.getBatchDirectory(batchId);
