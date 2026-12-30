@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { toBlob } from "html-to-image";
+import { toBlob, toJpeg } from "html-to-image";
 import { listReviewCases, type AuditRunRecord, type GpsAuditResult } from "./lib/api";
 
 type Props = { auditId: string | null; gpsAudit: GpsAuditResult | null; finalAudit: Record<string, any> | null; auditRun?: Partial<Pick<AuditRunRecord, "salesName" | "lenName" | "lenId" | "vehicleName" | "driverName" | "auditDate" | "createdAt">> | null };
@@ -167,14 +167,30 @@ export function AuditReport({ auditId, gpsAudit, finalAudit, auditRun = null }: 
   const copyJpg = async () => {
     const node = document.querySelector<HTMLElement>(".report-document");
     if (!node) return;
+
+    const downloadJpgFallback = async (reason: string) => {
+      const dataUrl = await toJpeg(node, { pixelRatio: 2, backgroundColor: "#ffffff", cacheBust: true, quality: 0.95 });
+      const link = document.createElement("a");
+      link.href = dataUrl;
+      link.download = `final-audit-report-${auditId}.jpg`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.alert(`Browser tidak mengizinkan copy gambar (${reason}). File JPG laporan sudah diunduh. Buka file tersebut lalu salin/tempel sesuai kebutuhan.`);
+    };
+
     if (!window.isSecureContext || !navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
-      window.alert("Clipboard gambar tidak tersedia di browser ini. Buka aplikasi melalui localhost atau HTTPS dan gunakan browser yang mendukung penyalinan gambar.");
+      try {
+        await downloadJpgFallback("clipboard gambar membutuhkan HTTPS atau localhost");
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Gagal membuat file JPG.";
+        window.alert(`Clipboard tidak tersedia dan export JPG gagal. ${message}`);
+      }
       return;
     }
+
     try {
-      // PNG is the interoperable image format required by the Async Clipboard API.
-      // Pass the pending blob directly to ClipboardItem and invoke write immediately
-      // during the click interaction, before image rendering finishes.
+      // Clipboard API accepts PNG for broad browser interoperability.
       const imageBlob = toBlob(node, { pixelRatio: 2, backgroundColor: "#ffffff", cacheBust: true })
         .then((blob) => {
           if (!blob) throw new Error("Gagal membuat gambar laporan.");
@@ -184,7 +200,12 @@ export function AuditReport({ auditId, gpsAudit, finalAudit, auditRun = null }: 
       window.alert("Gambar laporan berhasil disalin ke clipboard. Kamu bisa langsung paste (Ctrl+V / Cmd+V).");
     } catch (error) {
       const message = error instanceof Error ? error.message : "Izin clipboard ditolak atau browser tidak mendukung penyalinan gambar.";
-      window.alert(`Gagal menyalin gambar ke clipboard. ${message}`);
+      try {
+        await downloadJpgFallback(message);
+      } catch (fallbackError) {
+        const fallbackMessage = fallbackError instanceof Error ? fallbackError.message : "Gagal membuat file JPG.";
+        window.alert(`Gagal menyalin gambar dan membuat fallback JPG. ${fallbackMessage}`);
+      }
     }
   };
 

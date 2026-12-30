@@ -17,3 +17,9 @@ Step 3 reads `auditDate` from the active Audit Run created/updated after Step 2.
 ## Verification
 - TypeScript transpile/syntax check passed for the modified controller, service, types, and React component.
 - Full npm build/typecheck could not be completed in this environment because `npm ci` timed out and the dependency tree remained incomplete. Run `npm ci` and `npm run build` in the project build environment before deployment.
+
+## Fix — Copy JPG fallback on HTTP/IP access
+
+- Copy JPG tetap menggunakan Clipboard API pada secure context (HTTPS/localhost).
+- Jika browser tidak mendukung clipboard gambar karena aplikasi dibuka melalui HTTP/IP, sistem otomatis membuat dan mengunduh file JPG laporan sebagai fallback.
+- Jika penyalinan clipboard gagal karena izin/browser, sistem juga mencoba fallback unduh JPG.
