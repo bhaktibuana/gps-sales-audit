@@ -4,6 +4,9 @@ import { downloadJson } from "./lib/api";
 interface VideoBatchStatus {
   batchId: string;
   lenId: string | null;
+  auditId?: string | null;
+  gpsAuditDate?: string | null;
+  ignoredEntries?: Array<{ filename: string; reason: string }>;
   originalZipFilename: string;
   createdAt: string;
   updatedAt: string;
@@ -39,6 +42,9 @@ interface VideoBatchStatus {
     attemptsMade: number;
     durationSeconds: number | null;
     recordingTimestamp: string | null;
+    originalRecordingTimestamp?: string | null;
+    dateMismatch?: boolean;
+    dateAdjustedToGps?: boolean;
     coordinateSource: string | null;
     coordinate: { latitude: number; longitude: number } | null;
     error: string | null;
@@ -283,6 +289,7 @@ export function VideoBatchPanel({ onBatchChange, lenId, onLenIdChange, phase, on
       const formData = new FormData();
       formData.append("file", selectedFile);
       if (lenId.trim()) formData.append("lenId", lenId.trim());
+      if (auditId) formData.append("auditId", auditId);
       const response = await fetch("/api/videos/batches", { method: "POST", headers: { "X-Upload-Started-At": new Date().toISOString() }, body: formData });
       if (!response.ok) throw new Error(await readError(response));
       const payload = await response.json() as VideoBatchStatus;
@@ -290,12 +297,39 @@ export function VideoBatchPanel({ onBatchChange, lenId, onLenIdChange, phase, on
       setBatch(payload);
       setSelectedFile(null);
       if (inputRef.current) inputRef.current.value = "";
-      setPanelSuccess(`${payload.summary.total} video berhasil dimasukkan ke antrean batch ${payload.batchId}.`);
+      const ignored = payload.ignoredEntries?.length ?? 0;
+      setPanelSuccess(`${payload.summary.total} video diterima${ignored ? `, ${ignored} file dilewati` : ""} pada batch ${payload.batchId}.`);
     } catch (error) {
       setPanelError(error instanceof Error ? error.message : "Gagal mengirim ZIP video.");
     } finally {
       setUploading(false);
     }
+  }
+
+  async function adjustVideoDate(videoId: string) {
+    if (!batch) return;
+    setPanelError(null); setPanelSuccess(null);
+    try {
+      const response = await fetch(`/api/videos/batches/${encodeURIComponent(batch.batchId)}/videos/${encodeURIComponent(videoId)}/adjust-date`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ actorName: "Operator" }) });
+      if (!response.ok) throw new Error(await readError(response));
+      const refreshed = await fetch(`/api/videos/batches/${encodeURIComponent(batch.batchId)}`);
+      if (!refreshed.ok) throw new Error(await readError(refreshed));
+      setBatch(await refreshed.json() as VideoBatchStatus);
+      setPanelSuccess(`Tanggal efektif ${videoId} disesuaikan dengan tanggal GPS ${batch.gpsAuditDate ?? "audit"}.`);
+    } catch (error) { setPanelError(error instanceof Error ? error.message : "Gagal menyesuaikan tanggal video."); }
+  }
+
+  async function deleteMismatchedVideo(videoId: string) {
+    if (!batch || !window.confirm(`Hapus video ${videoId} beserta file asli dan seluruh evidence turunannya?`)) return;
+    setPanelError(null); setPanelSuccess(null);
+    try {
+      const response = await fetch(`/api/videos/batches/${encodeURIComponent(batch.batchId)}/videos/${encodeURIComponent(videoId)}`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ actorName: "Operator" }) });
+      if (!response.ok) throw new Error(await readError(response));
+      const refreshed = await fetch(`/api/videos/batches/${encodeURIComponent(batch.batchId)}`);
+      if (!refreshed.ok) throw new Error(await readError(refreshed));
+      setBatch(await refreshed.json() as VideoBatchStatus);
+      setPanelSuccess(`${videoId} dan file turunannya berhasil dihapus.`);
+    } catch (error) { setPanelError(error instanceof Error ? error.message : "Gagal menghapus video."); }
   }
 
   function formatElapsed(ms: number | null | undefined): string {
@@ -470,6 +504,7 @@ export function VideoBatchPanel({ onBatchChange, lenId, onLenIdChange, phase, on
             <div><span>Batch terakhir</span><strong>{batch.lenId || batch.batchId}</strong><small>{batch.originalZipFilename}</small></div>
             <span className={`status-pill ${statusClass}`}>{statusLabel(batch.status)}</span>
           </div>
+          {(batch.ignoredEntries?.length ?? 0) > 0 && <div className="batch-model-notice"><strong>{batch.ignoredEntries?.length} file dilewati saat upload</strong>{batch.ignoredEntries?.map((entry, index) => <p key={`${entry.filename}-${index}`}><strong>{entry.filename}</strong>: {entry.reason}</p>)}</div>}
           <div className="video-processing-progress">
             <div className="batch-progress-heading">
               <div className="process-title"><strong>Video Processing</strong><span className="status-pill gray">Computer Vision</span></div>
@@ -530,6 +565,8 @@ export function VideoBatchPanel({ onBatchChange, lenId, onLenIdChange, phase, on
                   </div>
                 </div>
                 {video.error && <small className="batch-video-error">{video.error}</small>}
+                {video.dateMismatch && <div className="batch-model-notice"><strong>⚠ Tanggal OCR berbeda dari tanggal GPS</strong><p>OCR: {video.recordingTimestamp ?? "Tidak terbaca"} · GPS: {batch.gpsAuditDate ?? "—"}. Video ditahan dan tidak akan dikirim ke AI Review sebelum ditangani.</p><div className="batch-actions"><button type="button" className="button primary small" onClick={() => void adjustVideoDate(video.videoId)}>Sesuaikan tanggal dengan GPS</button><button type="button" className="button secondary small" onClick={() => void deleteMismatchedVideo(video.videoId)}>Hapus video</button></div></div>}
+                {video.dateAdjustedToGps && <small className="batch-video-coordinate">Tanggal efektif disesuaikan ke GPS. Timestamp OCR asli: {video.originalRecordingTimestamp ?? "—"}</small>}
                 {video.coordinate && <small className="batch-video-coordinate">{video.coordinate.latitude.toFixed(6)}, {video.coordinate.longitude.toFixed(6)} · {video.coordinateSource ?? "GPS"}</small>}
                 {video.computerVisionSummary && (
                   <div className="batch-cv-statuses">

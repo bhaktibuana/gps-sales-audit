@@ -85,10 +85,11 @@ export class VideosController {
   async createVideoBatch(
     @UploadedFile() file?: Express.Multer.File,
     @Body("lenId") lenId?: string,
+    @Body("auditId") auditId?: string,
     @Req() request?: Request,
   ) {
     if (!file) throw new BadRequestException("File ZIP video tidak ditemukan.");
-    return this.videoBatchService.createBatch(file, lenId, request?.header("x-upload-started-at"), new Date().toISOString());
+    return this.videoBatchService.createBatch(file, lenId, auditId, request?.header("x-upload-started-at"), new Date().toISOString());
   }
 
   @Get("ai-review/config")
@@ -201,6 +202,17 @@ export class VideosController {
   ) {
     if (!body?.auditId) throw new BadRequestException("Audit ID wajib disertakan untuk menghapus evidence.");
     return this.videoBatchService.deleteBatchEvidence(batchId, body.auditId, body.actorName ?? "Unknown");
+  }
+
+
+  @Post("batches/:batchId/videos/:videoId/adjust-date")
+  adjustVideoDateToGps(@Param("batchId") batchId: string, @Param("videoId") videoId: string, @Body("actorName") actorName?: string) {
+    return this.videoBatchService.adjustVideoDateToGps(batchId, videoId, actorName ?? "Unknown");
+  }
+
+  @Delete("batches/:batchId/videos/:videoId")
+  deleteMismatchedVideo(@Param("batchId") batchId: string, @Param("videoId") videoId: string, @Body() body: { actorName?: string }) {
+    return this.videoBatchService.deleteMismatchedVideo(batchId, videoId, body?.actorName ?? "Unknown");
   }
 
   @Get("batches/:batchId")

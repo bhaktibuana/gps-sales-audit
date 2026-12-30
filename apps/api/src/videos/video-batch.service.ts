@@ -55,6 +55,7 @@ export class VideoBatchService implements OnModuleInit, OnModuleDestroy {
   async createBatch(
     file: Express.Multer.File,
     lenIdInput?: string,
+    auditIdInput?: string,
     uploadStartedAtInput?: string,
     uploadCompletedAtInput?: string,
   ): Promise<VideoBatchStatusResponse> {
@@ -75,14 +76,26 @@ export class VideoBatchService implements OnModuleInit, OnModuleDestroy {
       throw error;
     }
 
+    const auditId = String(auditIdInput ?? "").trim();
+    if (!auditId) { await this.removeFileQuietly(file.path); throw new BadRequestException("Audit ID aktif dari Step 2 wajib disertakan."); }
+    let auditRun: Awaited<ReturnType<AuditPersistenceService["get"]>>;
+    try {
+      auditRun = await this.audits.get(auditId);
+    } catch (error) {
+      await this.removeFileQuietly(file.path);
+      throw error;
+    }
+    const gpsAuditDate = typeof auditRun.auditDate === "string" ? auditRun.auditDate.slice(0, 10) : "";
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(gpsAuditDate)) { await this.removeFileQuietly(file.path); throw new BadRequestException("Tanggal GPS dari Step 2 tidak tersedia pada Audit Run aktif. Video tidak diproses."); }
+
     const batchId = this.createBatchId();
     const batchDirectory = this.getBatchDirectory(batchId);
     const filesDirectory = join(batchDirectory, "files");
 
     try {
       await mkdir(filesDirectory, { recursive: true });
-      const extracted = await this.extractVideoEntries(file.path, filesDirectory);
-      if (extracted.videos.length === 0) {
+      const extracted = await this.extractVideoEntries(file.path, filesDirectory, gpsAuditDate);
+      if (extracted.videos.length === 0 && extracted.ignoredEntries.length === 0) {
         throw new BadRequestException(
           "ZIP tidak berisi video yang didukung. Format: MP4, MOV, M4V, 3GP, MKV, atau WEBM.",
         );
@@ -95,11 +108,12 @@ export class VideoBatchService implements OnModuleInit, OnModuleDestroy {
         schemaVersion: "1.0.0",
         batchId,
         lenId: this.normalizeLenId(lenIdInput),
+        auditId,
+        gpsAuditDate,
         originalZipFilename: file.originalname,
         createdAt: now,
         updatedAt: now,
         startedAt: null,
-        completedAt: null,
         uploadStartedAt,
         uploadCompletedAt,
         uploadDurationMs: Math.max(0, Date.parse(uploadCompletedAt) - Date.parse(uploadStartedAt)),
@@ -110,7 +124,8 @@ export class VideoBatchService implements OnModuleInit, OnModuleDestroy {
         evidenceDeletedAt: null,
         evidenceDeletedBy: null,
         evidenceDeletedFileCount: 0,
-        status: "QUEUED",
+        status: extracted.videos.length > 0 ? "QUEUED" : "COMPLETED",
+        completedAt: extracted.videos.length > 0 ? null : now,
         summary: this.summarize(extracted.videos),
         ignoredEntries: extracted.ignoredEntries,
         videos: extracted.videos,
@@ -119,7 +134,7 @@ export class VideoBatchService implements OnModuleInit, OnModuleDestroy {
       await this.persistManifest(manifest);
 
       try {
-        await this.queue!.addBulk(extracted.videos.map((video) => ({
+        if (extracted.videos.length > 0) await this.queue!.addBulk(extracted.videos.map((video) => ({
           name: "probe-video",
           data: {
             batchId,
@@ -162,6 +177,65 @@ export class VideoBatchService implements OnModuleInit, OnModuleDestroy {
     } finally {
       await this.removeFileQuietly(file.path);
     }
+  }
+
+  private dateFromVideoFilename(filename: string): string | null {
+    const match = filename.match(/(?:^|\D)(20\d{2})[-_.]?(0[1-9]|1[0-2])[-_.]?([0-2]\d|3[01])(?:\D|$)/);
+    if (!match) return null;
+    const date = `${match[1]}-${match[2]}-${match[3]}`;
+    const parsed = new Date(`${date}T00:00:00.000Z`);
+    return Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date ? null : date;
+  }
+
+  private localDateOnly(value: string | null | undefined): string | null {
+    if (!value) return null;
+    const match = String(value).match(/^(\d{4}-\d{2}-\d{2})/);
+    return match?.[1] ?? null;
+  }
+
+  async adjustVideoDateToGps(batchId: string, videoId: string, actorName: string): Promise<Record<string, unknown>> {
+    const manifest = await this.readManifest(batchId);
+    const video = manifest.videos.find((item) => item.videoId === videoId);
+    if (!video) throw new NotFoundException("Video tidak ditemukan pada batch.");
+    if (!manifest.gpsAuditDate) throw new BadRequestException("Tanggal GPS audit tidak tersedia.");
+    if (!video.dateMismatch) throw new BadRequestException("Video tidak memiliki mismatch tanggal OCR yang perlu dikoreksi.");
+    const original = video.originalRecordingTimestamp ?? video.recordingTimestamp;
+    const timeMatch = original?.match(/[T ](\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?)/);
+    const time = timeMatch ? `T${timeMatch[1]}` : "T00:00:00.000Z";
+    const effective = `${manifest.gpsAuditDate}${time}`;
+    await this.updateBatch(batchId, (current) => {
+      const target = current.videos.find((item) => item.videoId === videoId);
+      if (!target) return;
+      target.originalRecordingTimestamp = original ?? null;
+      target.recordingTimestamp = effective;
+      target.dateAdjustedToGps = true;
+      target.dateMismatch = false;
+      target.aiReviewStatus = "NOT_REQUESTED";
+      target.aiReviewError = null;
+    });
+    if (manifest.auditId) await this.audits.appendEvent(manifest.auditId, "VIDEO_DATE_ADJUSTED", "Tanggal efektif video disesuaikan dengan tanggal GPS Step 2.", { batchId, videoId, filename: video.filename, originalOcrTimestamp: original, gpsDate: manifest.gpsAuditDate, effectiveTimestamp: effective, actorName });
+    return { batchId, videoId, originalRecordingTimestamp: original ?? null, recordingTimestamp: effective, dateMismatch: false, dateAdjustedToGps: true };
+  }
+
+  async deleteMismatchedVideo(batchId: string, videoId: string, actorName: string): Promise<Record<string, unknown>> {
+    const manifest = await this.readManifest(batchId);
+    const video = manifest.videos.find((item) => item.videoId === videoId);
+    if (!video) throw new NotFoundException("Video tidak ditemukan pada batch.");
+    if (!video.dateMismatch) throw new BadRequestException("Penghapusan khusus ini hanya tersedia untuk video mismatch tanggal.");
+    const root = resolve(this.getBatchDirectory(batchId));
+    const targets = [video.storageKey ? resolve(root, video.storageKey) : null, resolve(root, "evidence", videoId)];
+    for (const target of targets) {
+      if (!target) continue;
+      if (target !== root && !target.startsWith(`${root}${sep}`)) throw new BadRequestException("Lokasi file video tidak valid.");
+      await rm(target, { recursive: true, force: true });
+      try { await stat(target); throw new Error(`File masih ada setelah penghapusan: ${target}`); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    }
+    await this.updateBatch(batchId, (current) => {
+      current.videos = current.videos.filter((item) => item.videoId !== videoId);
+      current.summary = this.summarize(current.videos);
+    });
+    if (manifest.auditId) await this.audits.appendEvent(manifest.auditId, "VIDEO_DATE_MISMATCH_DELETED", "Video dihapus karena tanggal OCR berbeda dari tanggal GPS.", { batchId, videoId, filename: video.filename, originalOcrTimestamp: video.recordingTimestamp, gpsDate: manifest.gpsAuditDate, actorName });
+    return { batchId, videoId, deleted: true };
   }
 
   async deleteBatchEvidence(batchId: string, auditId: string, actorName: string): Promise<Record<string, unknown>> {
@@ -404,7 +478,7 @@ export class VideoBatchService implements OnModuleInit, OnModuleDestroy {
     await this.ensureAiReviewQueueReady();
 
     const allEligible = manifest.videos.filter((video) =>
-      video.computerVision && video.aiReviewStatus !== "COMPLETED" && video.aiReviewStatus !== "QUEUED" && video.aiReviewStatus !== "REVIEWING",
+      video.computerVision && !video.dateMismatch && video.aiReviewStatus !== "COMPLETED" && video.aiReviewStatus !== "QUEUED" && video.aiReviewStatus !== "REVIEWING",
     );
     const limit = requestedLimit == null
       ? Math.max(1, allEligible.length)
@@ -859,6 +933,14 @@ export class VideoBatchService implements OnModuleInit, OnModuleDestroy {
         video.processedAt = new Date().toISOString();
         video.durationSeconds = typeof probe.duration_seconds === "number" ? probe.duration_seconds : null;
         video.recordingTimestamp = typeof probe.recording_timestamp === "string" ? probe.recording_timestamp : null;
+        video.originalRecordingTimestamp = video.recordingTimestamp;
+        video.dateMismatch = Boolean(
+          manifest.gpsAuditDate
+          && probe.recording_timestamp_source === "VIDEO_OVERLAY_OCR"
+          && this.localDateOnly(video.recordingTimestamp)
+          && this.localDateOnly(video.recordingTimestamp) !== manifest.gpsAuditDate
+          && !video.dateAdjustedToGps,
+        );
         video.coordinateSource = typeof extraction?.source === "string" ? extraction.source : null;
         video.coordinate = typeof resolvedCoordinate?.latitude === "number" && typeof resolvedCoordinate.longitude === "number"
           ? { latitude: resolvedCoordinate.latitude, longitude: resolvedCoordinate.longitude }
@@ -1040,6 +1122,7 @@ export class VideoBatchService implements OnModuleInit, OnModuleDestroy {
   private async extractVideoEntries(
     zipPath: string,
     filesDirectory: string,
+    gpsAuditDate?: string,
   ): Promise<{ videos: VideoBatchItem[]; ignoredEntries: Array<{ filename: string; reason: string }> }> {
     let zipFile: yauzl.ZipFile;
     try {
@@ -1075,6 +1158,11 @@ export class VideoBatchService implements OnModuleInit, OnModuleDestroy {
         const extension = extname(filename).toLowerCase();
         if (!ALLOWED_VIDEO_EXTENSIONS.has(extension)) {
           if (ignoredEntries.length < 100) ignoredEntries.push({ filename: normalizedName, reason: "Format file bukan video yang didukung." });
+          continue;
+        }
+        const filenameDate = this.dateFromVideoFilename(filename);
+        if (gpsAuditDate && filenameDate && filenameDate !== gpsAuditDate) {
+          if (ignoredEntries.length < 100) ignoredEntries.push({ filename, reason: `Tanggal filename ${filenameDate} berbeda dari tanggal GPS ${gpsAuditDate}; video dilewati sebelum CV.` });
           continue;
         }
         const unixMode = (entry.externalFileAttributes >>> 16) & 0xffff;
@@ -1254,6 +1342,9 @@ export class VideoBatchService implements OnModuleInit, OnModuleDestroy {
     return {
       batchId: manifest.batchId,
       lenId: manifest.lenId,
+      auditId: manifest.auditId ?? null,
+      gpsAuditDate: manifest.gpsAuditDate ?? null,
+      ignoredEntries: manifest.ignoredEntries ?? [],
       originalZipFilename: manifest.originalZipFilename,
       createdAt: manifest.createdAt,
       updatedAt: manifest.updatedAt,
@@ -1303,6 +1394,9 @@ export class VideoBatchService implements OnModuleInit, OnModuleDestroy {
           attemptsMade: video.attemptsMade,
           durationSeconds: video.durationSeconds,
           recordingTimestamp: video.recordingTimestamp,
+          originalRecordingTimestamp: video.originalRecordingTimestamp ?? null,
+          dateMismatch: video.dateMismatch === true,
+          dateAdjustedToGps: video.dateAdjustedToGps === true,
           coordinateSource: video.coordinateSource,
           coordinate: video.coordinate,
           error: video.error,

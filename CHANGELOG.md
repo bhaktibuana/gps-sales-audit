@@ -1,3 +1,13 @@
+# Changelog
+
+## v1.7.47 — Video Date Validation & Correction
+
+- Step 3 now uses the `auditDate` persisted by the active GPS Audit in Step 2 as the single date reference.
+- ZIP entries with a parseable `YYYYMMDD` filename date that differs from the GPS date are skipped before extraction and CV queueing; filenames without a parseable date remain eligible.
+- OCR timestamps are checked against the same GPS date after processing. Mismatches are held out of AI Review until corrected or deleted.
+- Added an explicit GPS-date adjustment that preserves the original OCR timestamp and an explicit delete operation that removes the original video and its evidence directory before removing the manifest entry.
+- Added audit events for date adjustments and mismatch deletions. Final Audit continues to consume the effective `recordingTimestamp`.
+
 # v1.7.37
 
 - AI Model Laboratory: selectable reviewer model per AI Review run.
