@@ -1,6 +1,6 @@
 {
   "name": "@gps-audit/api",
-  "version": "1.7.46",
+  "version": "1.7.48",
   "private": true,
   "scripts": {
     "start": "nest start",

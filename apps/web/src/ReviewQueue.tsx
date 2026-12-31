@@ -226,6 +226,17 @@ export function ReviewQueue({ user, auditId, auditStatus, onOpenMap, onOverrideS
     setManualCustomerCode(linkedCustomer?.customerCode ? `${linkedCustomer.customerCode}::${linkedCustomer.customerType ?? ""}` : "");
     setGpsCustomerLinkNotes(selected.manualOverrideNotes ?? "");
     setEvidenceVideoId(String(selected.manualOverrides?.evidenceVideoId ?? ""));
+    if (selected.humanDecision && ["CONFIRMED_VIOLATION", "EXCUSED", "DISMISSED", "NEEDS_EVIDENCE", "IGNORED"].includes(selected.humanDecision)) {
+      setDecision(selected.humanDecision as Decision);
+    } else {
+      setDecision("CONFIRMED_VIOLATION");
+    }
+    if (selected.reasonCode && Object.prototype.hasOwnProperty.call(reasonLabels, selected.reasonCode)) {
+      setReasonCode(selected.reasonCode as ReasonCode);
+    } else {
+      setReasonCode("OTHER");
+    }
+    setNotes(selected.notes ?? "");
   }, [selected?.caseId]);
 
   async function saveDecision() {
