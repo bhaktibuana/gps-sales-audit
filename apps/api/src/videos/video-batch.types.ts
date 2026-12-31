@@ -80,6 +80,9 @@ export interface VideoBatchItem {
   processedAt: string | null;
   durationSeconds: number | null;
   recordingTimestamp: string | null;
+  originalRecordingTimestamp?: string | null;
+  dateMismatch?: boolean;
+  dateAdjustedToGps?: boolean;
   coordinateSource: string | null;
   coordinate: { latitude: number; longitude: number } | null;
   probe: VideoProbePayload | null;
@@ -95,6 +98,8 @@ export interface VideoBatchManifest {
   schemaVersion: "1.0.0";
   batchId: string;
   lenId: string | null;
+  auditId?: string | null;
+  gpsAuditDate?: string | null;
   originalZipFilename: string;
   createdAt: string;
   updatedAt: string;
@@ -113,6 +118,8 @@ export interface VideoBatchManifest {
   evidenceDeletedAt?: string | null;
   evidenceDeletedBy?: string | null;
   evidenceDeletedFileCount?: number;
+  reuseSourceBatchId?: string;
+  reuseMode?: "PROCESSING" | "AI_REVIEW";
   status: VideoBatchStatus;
   summary: {
     total: number;
@@ -131,6 +138,9 @@ export interface VideoBatchManifest {
 export interface VideoBatchStatusResponse {
   batchId: string;
   lenId: string | null;
+  ignoredEntries?: Array<{ filename: string; reason: string }>;
+  auditId?: string | null;
+  gpsAuditDate?: string | null;
   originalZipFilename: string;
   createdAt: string;
   updatedAt: string;
@@ -153,7 +163,7 @@ export interface VideoBatchStatusResponse {
   aiReviewSummary: { total: number; queued: number; reviewing: number; completed: number; failed: number; notRequested: number; inputTokens: number; outputTokens: number; estimatedCostUsd: number | null };
   videos: Array<Pick<VideoBatchItem,
     "videoId" | "filename" | "sizeBytes" | "status" | "attemptsMade" |
-    "durationSeconds" | "recordingTimestamp" | "coordinateSource" | "coordinate" | "error" | "aiReviewStatus" | "aiReviewError"
+    "durationSeconds" | "recordingTimestamp" | "originalRecordingTimestamp" | "dateMismatch" | "dateAdjustedToGps" | "coordinateSource" | "coordinate" | "error" | "aiReviewStatus" | "aiReviewError"
   > & {
     computerVisionSummary: VideoComputerVisionSummary | null;
     computerVisionError: string | null;
@@ -180,6 +190,7 @@ export interface VideoProcessingResult extends VideoBatchManifest {
 export interface AiReviewJobData {
   batchId: string;
   videoId: string;
+  model?: string;
 }
 
 export interface VideoJobData {

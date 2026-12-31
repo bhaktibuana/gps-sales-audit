@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { AuthenticatedVideo } from "./AuthenticatedVideo";
 import { MapViewer } from "./MapViewer";
 import type { GpsAuditResult } from "./lib/api";
 import {
@@ -10,6 +11,7 @@ import {
   saveReviewCaseOverrides,
   saveReviewCaseCustomerLink,
   finalizeAudit,
+  reopenAudit,
   type AuthUser,
   type ReviewCaseRecord,
   type ReviewQueueSummary,
@@ -130,6 +132,19 @@ export function ReviewQueue({ user, auditId, auditStatus, onOpenMap, onOverrideS
     finally { setFinalizingAudit(false); }
   }
 
+  async function reopenPublishedAudit() {
+    if (!auditId || !window.confirm("Buka kembali audit yang sudah diterbitkan? Kunci audit akan dilepas sehingga keputusan dan data investigasi dapat diedit. Riwayat penerbitan tetap disimpan.")) return;
+    setFinalizingAudit(true); setError(null); setNotice(null);
+    try {
+      const reopenedRecord = await reopenAudit(auditId);
+      setAuditFinalized(false);
+      onAuditFinalized?.(reopenedRecord);
+      setNotice("Audit berhasil dibuka kembali. Data investigasi sekarang dapat dikoreksi. Terbitkan ulang setelah selesai.");
+      await refresh();
+    } catch (err) { setError(err instanceof Error ? err.message : "Gagal membuka kembali audit."); }
+    finally { setFinalizingAudit(false); }
+  }
+
   const refresh = useCallback(async () => {
     if (!auditId) { setCases([]); setMapCases([]); setSummary(emptySummary); setSelectedId(null); setSelected(null); setLoading(false); return; }
     setLoading(true);
@@ -211,6 +226,17 @@ export function ReviewQueue({ user, auditId, auditStatus, onOpenMap, onOverrideS
     setManualCustomerCode(linkedCustomer?.customerCode ? `${linkedCustomer.customerCode}::${linkedCustomer.customerType ?? ""}` : "");
     setGpsCustomerLinkNotes(selected.manualOverrideNotes ?? "");
     setEvidenceVideoId(String(selected.manualOverrides?.evidenceVideoId ?? ""));
+    if (selected.humanDecision && ["CONFIRMED_VIOLATION", "EXCUSED", "DISMISSED", "NEEDS_EVIDENCE", "IGNORED"].includes(selected.humanDecision)) {
+      setDecision(selected.humanDecision as Decision);
+    } else {
+      setDecision("CONFIRMED_VIOLATION");
+    }
+    if (selected.reasonCode && Object.prototype.hasOwnProperty.call(reasonLabels, selected.reasonCode)) {
+      setReasonCode(selected.reasonCode as ReasonCode);
+    } else {
+      setReasonCode("OTHER");
+    }
+    setNotes(selected.notes ?? "");
   }, [selected?.caseId]);
 
   async function saveDecision() {
@@ -316,7 +342,7 @@ export function ReviewQueue({ user, auditId, auditStatus, onOpenMap, onOverrideS
       <div className="page-heading review-page-heading">
         <div><p className="eyebrow">HUMAN-IN-THE-LOOP</p><h1>Investigasi Temuan</h1><p className="muted">Periksa seluruh temuan pada batch ini, koreksi kriteria berdasarkan bukti, lalu gunakan keputusan efektif untuk laporan audit.</p></div>
         <div className="review-heading-actions">
-          {canDecide && auditId && finalAudit && <button className="button primary" onClick={() => void publishAudit()} disabled={finalizingAudit || auditFinalized}>{auditFinalized ? "Audit Diterbitkan" : finalizingAudit ? "Menerbitkan..." : "Terbitkan Final Audit"}</button>}
+          {canDecide && auditId && finalAudit && (auditFinalized ? <button className="button secondary" onClick={() => void reopenPublishedAudit()} disabled={finalizingAudit}>{finalizingAudit ? "Membuka kembali..." : "Buka Kembali untuk Koreksi"}</button> : <button className="button primary" onClick={() => void publishAudit()} disabled={finalizingAudit}>{finalizingAudit ? "Menerbitkan..." : "Terbitkan Final Audit"}</button>)}
           <button className="button secondary" onClick={() => void refresh()} disabled={loading}>{loading ? "Memuat..." : "↻ Refresh"}</button>
         </div>
       </div>
@@ -387,7 +413,7 @@ export function ReviewQueue({ user, auditId, auditStatus, onOpenMap, onOverrideS
                 {!selected.isActive && selected.reviewStatus !== "DECIDED" && <div className="review-archive-notice">Kasus ini diarsipkan oleh sinkronisasi dan tidak dapat diputuskan ulang.</div>}
                 {auditFinalized && <div className="review-archive-notice">Audit sudah diterbitkan. Semua perubahan dikunci.</div>}
                 {video && <>
-                  {batchId && videoId && <video className="review-video-player" controls preload="metadata" src={`/api/videos/batches/${encodeURIComponent(batchId)}/videos/${encodeURIComponent(videoId)}/stream`} />}
+                  {batchId && videoId && <AuthenticatedVideo className="review-video-player" preload="metadata" src={`/api/videos/batches/${encodeURIComponent(batchId)}/videos/${encodeURIComponent(videoId)}/stream`} />}
                   <div className="review-facts-grid">
                     <div><span>Nama file</span><strong>{video.filename ?? "—"}</strong></div>
                     <div><span>Waktu rekaman</span><strong>{formatDate(video.recordingTimestamp)}</strong></div>

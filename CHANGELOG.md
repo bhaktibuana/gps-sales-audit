@@ -1,3 +1,19 @@
+# Changelog
+
+## v1.7.47 — Video Date Validation & Correction
+
+- Step 3 now uses the `auditDate` persisted by the active GPS Audit in Step 2 as the single date reference.
+- ZIP entries with a parseable `YYYYMMDD` filename date that differs from the GPS date are skipped before extraction and CV queueing; filenames without a parseable date remain eligible.
+- OCR timestamps are checked against the same GPS date after processing. Mismatches are held out of AI Review until corrected or deleted.
+- Added an explicit GPS-date adjustment that preserves the original OCR timestamp and an explicit delete operation that removes the original video and its evidence directory before removing the manifest entry.
+- Added audit events for date adjustments and mismatch deletions. Final Audit continues to consume the effective `recordingTimestamp`.
+
+# v1.7.37
+
+- AI Model Laboratory: selectable reviewer model per AI Review run.
+- Per-job model pinning for deterministic queue execution.
+- Model pricing catalog for estimated API cost.
+
 ## v1.7.34
 - Make the navbar environment label configurable through `VITE_APP_ENV` at frontend build time (Development/Production).
 - Leave the login username field empty by default.
@@ -725,3 +741,16 @@
 - Moved decision history into a full-width collapsed card below the detail/form row.
 - Kept the investigation map full-width beneath history and preserved existing behavior.
 - Responsive layouts stack detail and form cards on narrower screens.
+
+## [1.7.36] - 2026-12-29
+### Added
+- Dual-action Audit History video reuse: reuse through completed Video Processing to run a fresh AI Review, or reuse through completed AI Review with its saved result.
+- Independent reuse batch manifests with hard-linked source video/evidence assets, preserving source audit and batch results.
+- Separate readiness checks for Video Processing reuse and completed AI Review reuse.
+
+## v1.7.49
+- Added deletion of audits that are not Completed; Completed audits are protected.
+- Audit deletion removes the audit's artifacts and its video batch storage only when no other audit references that batch. Reused evidence in another audit is preserved.
+- Removed PASS/FAIL/REVIEW result column and result filter from Audit History.
+- Removed final outcome labels/counts from the Audit Result view while retaining operational evidence details.
+- Synchronized application package versions and UI footer to v1.7.49.

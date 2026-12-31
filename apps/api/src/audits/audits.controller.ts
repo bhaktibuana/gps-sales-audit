@@ -33,6 +33,11 @@ export class AuditsController {
     return this.audits.list({ search, status, workflowStatus, decision, lenId, salesName, dateFrom, dateTo, sortBy, sortOrder, limit: limit ? Number(limit) : 25, offset: offset ? Number(offset) : 0 });
   }
 
+  @Delete(":auditId")
+  delete(@Param("auditId") auditId: string) {
+    return this.audits.deleteAudit(auditId);
+  }
+
   @Get(":auditId")
   get(@Param("auditId") auditId: string) {
     return this.audits.get(auditId);
@@ -72,6 +77,16 @@ export class AuditsController {
       throw new ForbiddenException("Hanya Supervisor atau Admin yang dapat menerbitkan audit.");
     }
     return this.audits.finalizeAudit(auditId, { userId: user.userId, fullName: user.fullName, role: user.role });
+  }
+
+  @UseGuards(SessionAuthGuard)
+  @Post(":auditId/reopen")
+  reopen(@Param("auditId") auditId: string, @Req() request: AuthenticatedRequest) {
+    const user = request.authUser;
+    if (!user || !["ADMIN", "SUPERVISOR"].includes(user.role)) {
+      throw new ForbiddenException("Hanya Supervisor atau Admin yang dapat membuka kembali audit.");
+    }
+    return this.audits.reopenAudit(auditId, { userId: user.userId, fullName: user.fullName, role: user.role });
   }
 
   @UseGuards(SessionAuthGuard)

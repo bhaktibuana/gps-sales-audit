@@ -4,6 +4,9 @@ import { downloadJson } from "./lib/api";
 interface VideoBatchStatus {
   batchId: string;
   lenId: string | null;
+  auditId?: string | null;
+  gpsAuditDate?: string | null;
+  ignoredEntries?: Array<{ filename: string; reason: string }>;
   originalZipFilename: string;
   createdAt: string;
   updatedAt: string;
@@ -39,6 +42,9 @@ interface VideoBatchStatus {
     attemptsMade: number;
     durationSeconds: number | null;
     recordingTimestamp: string | null;
+    originalRecordingTimestamp?: string | null;
+    dateMismatch?: boolean;
+    dateAdjustedToGps?: boolean;
     coordinateSource: string | null;
     coordinate: { latitude: number; longitude: number } | null;
     error: string | null;
@@ -83,6 +89,43 @@ interface VideoBatchStatus {
 
 const ACTIVE_STATUSES = new Set(["QUEUED", "PROCESSING"]);
 
+function AuthenticatedEvidenceImage({ url, alt, loading }: { url: string; alt: string; loading?: "lazy" | "eager" }) {
+  const [objectUrl, setObjectUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    let createdUrl: string | null = null;
+    setObjectUrl(null);
+    setFailed(false);
+
+    // Use fetch so the shared API fetch wrapper can attach the session Bearer token.
+    void fetch(url, { credentials: "same-origin" })
+      .then((response) => {
+        if (!response.ok) throw new Error(`Evidence image request failed (${response.status})`);
+        return response.blob();
+      })
+      .then((blob) => {
+        if (!blob.type.startsWith("image/")) throw new Error("Evidence response is not an image");
+        if (!active) return;
+        createdUrl = URL.createObjectURL(blob);
+        setObjectUrl(createdUrl);
+      })
+      .catch(() => { if (active) setFailed(true); });
+
+    return () => {
+      active = false;
+      if (createdUrl) URL.revokeObjectURL(createdUrl);
+    };
+  }, [url]);
+
+  if (failed) return <span className="batch-evidence-image-error">Preview bukti tidak dapat dimuat</span>;
+  return objectUrl
+    ? <img src={objectUrl} alt={alt} loading={loading ?? "lazy"} />
+    : <span className="batch-evidence-image-loading" role="img" aria-label={`Memuat ${alt}`}>Memuat bukti…</span>;
+}
+
+
 function statusLabel(status: string): string {
   const labels: Record<string, string> = {
     QUEUED: "Menunggu antrean",
@@ -126,11 +169,12 @@ interface VideoBatchPanelProps {
   onReviewSettled?: (ready: boolean) => void;
   initialBatchId?: string | null;
   reusedMode?: boolean;
+  reusedAiReviewAvailable?: boolean;
   auditId?: string | null;
   auditCompleted?: boolean;
 }
 
-export function VideoBatchPanel({ onBatchChange, lenId, onLenIdChange, phase, onContinueToReview, onContinueToFinal, onProcessingSettled, onReviewSettled, initialBatchId, reusedMode = false, auditId = null }: VideoBatchPanelProps) {
+export function VideoBatchPanel({ onBatchChange, lenId, onLenIdChange, phase, onContinueToReview, onContinueToFinal, onProcessingSettled, onReviewSettled, initialBatchId, reusedMode = false, reusedAiReviewAvailable = false, auditId = null }: VideoBatchPanelProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [batch, setBatch] = useState<VideoBatchStatus | null>(null);
@@ -142,6 +186,8 @@ export function VideoBatchPanel({ onBatchChange, lenId, onLenIdChange, phase, on
   const [aiReviewConfigured, setAiReviewConfigured] = useState(false);
   const [aiReviewSimulated, setAiReviewSimulated] = useState(true);
   const [aiReviewModel, setAiReviewModel] = useState("mock-evidence-reviewer-v1");
+  const [availableAiModels, setAvailableAiModels] = useState<Array<{ id: string; label: string }>>([]);
+  const [selectedAiModel, setSelectedAiModel] = useState("");
   const [aiReviewNote, setAiReviewNote] = useState("Mock Reviewer aktif tanpa API key.");
   const createdInThisSessionRef = useRef(false);
   const [panelError, setPanelError] = useState<string | null>(null);
@@ -160,13 +206,15 @@ export function VideoBatchPanel({ onBatchChange, lenId, onLenIdChange, phase, on
     fetch("/api/videos/ai-review/config")
       .then(async (response) => {
         if (!response.ok) throw new Error(await readError(response));
-        return response.json() as Promise<{ configured: boolean; provider: string; simulated: boolean; model: string; note?: string }>;
+        return response.json() as Promise<{ configured: boolean; provider: string; simulated: boolean; model: string; availableModels?: Array<{ id: string; label: string }>; note?: string }>;
       })
       .then((payload) => {
         if (!cancelled) {
           setAiReviewConfigured(payload.configured === true);
           setAiReviewSimulated(payload.simulated === true);
           setAiReviewModel(payload.model || "mock-evidence-reviewer-v1");
+          setAvailableAiModels(payload.availableModels ?? []);
+          setSelectedAiModel(payload.model || "");
           setAiReviewNote(payload.note || "");
         }
       })
@@ -241,6 +289,7 @@ export function VideoBatchPanel({ onBatchChange, lenId, onLenIdChange, phase, on
       const formData = new FormData();
       formData.append("file", selectedFile);
       if (lenId.trim()) formData.append("lenId", lenId.trim());
+      if (auditId) formData.append("auditId", auditId);
       const response = await fetch("/api/videos/batches", { method: "POST", headers: { "X-Upload-Started-At": new Date().toISOString() }, body: formData });
       if (!response.ok) throw new Error(await readError(response));
       const payload = await response.json() as VideoBatchStatus;
@@ -248,12 +297,39 @@ export function VideoBatchPanel({ onBatchChange, lenId, onLenIdChange, phase, on
       setBatch(payload);
       setSelectedFile(null);
       if (inputRef.current) inputRef.current.value = "";
-      setPanelSuccess(`${payload.summary.total} video berhasil dimasukkan ke antrean batch ${payload.batchId}.`);
+      const ignored = payload.ignoredEntries?.length ?? 0;
+      setPanelSuccess(`${payload.summary.total} video diterima${ignored ? `, ${ignored} file dilewati` : ""} pada batch ${payload.batchId}.`);
     } catch (error) {
       setPanelError(error instanceof Error ? error.message : "Gagal mengirim ZIP video.");
     } finally {
       setUploading(false);
     }
+  }
+
+  async function adjustVideoDate(videoId: string) {
+    if (!batch) return;
+    setPanelError(null); setPanelSuccess(null);
+    try {
+      const response = await fetch(`/api/videos/batches/${encodeURIComponent(batch.batchId)}/videos/${encodeURIComponent(videoId)}/adjust-date`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ actorName: "Operator" }) });
+      if (!response.ok) throw new Error(await readError(response));
+      const refreshed = await fetch(`/api/videos/batches/${encodeURIComponent(batch.batchId)}`);
+      if (!refreshed.ok) throw new Error(await readError(refreshed));
+      setBatch(await refreshed.json() as VideoBatchStatus);
+      setPanelSuccess(`Tanggal efektif ${videoId} disesuaikan dengan tanggal GPS ${batch.gpsAuditDate ?? "audit"}.`);
+    } catch (error) { setPanelError(error instanceof Error ? error.message : "Gagal menyesuaikan tanggal video."); }
+  }
+
+  async function deleteMismatchedVideo(videoId: string) {
+    if (!batch || !window.confirm(`Hapus video ${videoId} beserta file asli dan seluruh evidence turunannya?`)) return;
+    setPanelError(null); setPanelSuccess(null);
+    try {
+      const response = await fetch(`/api/videos/batches/${encodeURIComponent(batch.batchId)}/videos/${encodeURIComponent(videoId)}`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ actorName: "Operator" }) });
+      if (!response.ok) throw new Error(await readError(response));
+      const refreshed = await fetch(`/api/videos/batches/${encodeURIComponent(batch.batchId)}`);
+      if (!refreshed.ok) throw new Error(await readError(refreshed));
+      setBatch(await refreshed.json() as VideoBatchStatus);
+      setPanelSuccess(`${videoId} dan file turunannya berhasil dihapus.`);
+    } catch (error) { setPanelError(error instanceof Error ? error.message : "Gagal menghapus video."); }
   }
 
   function formatElapsed(ms: number | null | undefined): string {
@@ -306,7 +382,7 @@ export function VideoBatchPanel({ onBatchChange, lenId, onLenIdChange, phase, on
       const response = await fetch(`/api/videos/batches/${encodeURIComponent(batch.batchId)}/ai-review`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(limit == null ? {} : { limit }),
+        body: JSON.stringify({ ...(limit == null ? {} : { limit }), ...(selectedAiModel ? { model: selectedAiModel } : {}) }),
       });
       if (!response.ok) throw new Error(await readError(response));
       await response.json();
@@ -398,16 +474,17 @@ export function VideoBatchPanel({ onBatchChange, lenId, onLenIdChange, phase, on
       )}
       {phase === "review" && (
         <div className="guided-review-panel">
-          {reusedMode && <div className="notice success batch-notice"><strong>Reuse Previous Audit aktif.</strong> Video, metadata, Computer Vision, dan AI Review menggunakan hasil batch sumber. Tidak ada upload, CV, atau panggilan AI ulang. Final Audit tetap memeriksa apakah tanggal rekaman video cocok dengan tanggal GPS audit baru.</div>}
+          {reusedMode && <div className="notice success batch-notice"><strong>Video dari Audit History aktif.</strong> Video dan hasil Computer Vision menggunakan batch reuse independen. {reusedAiReviewAvailable ? "Hasil AI Review juga menggunakan hasil tersimpan; tidak ada panggilan AI ulang." : "AI Review belum dijalankan pada batch ini dan siap diuji menggunakan model yang aktif."} Batch sumber tidak diubah.</div>}
           {!batch && <div className="notice error">Batch video belum ditemukan. Kembali ke tahap upload video dan kirim ZIP terlebih dahulu.</div>}
-          {batch && !reusedMode && <div className="batch-actions">
+          {batch && (!reusedMode || !reusedAiReviewAvailable) && <div className="batch-actions ai-review-actions">
+            {!aiReviewSimulated && availableAiModels.length > 0 && <label className="ai-model-selector"><span>Model AI Review</span><select value={selectedAiModel} onChange={(event) => setSelectedAiModel(event.target.value)} disabled={startingAiReview || isActive}><option value="">Gunakan model default server ({aiReviewModel})</option>{availableAiModels.map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}</select></label>}
             {aiReviewSimulated ? (
-              <button className="button primary" disabled={isActive || startingAiReview || !aiReviewConfigured || batch.aiReviewSummary.queued > 0 || batch.aiReviewSummary.reviewing > 0 || !processingSettled || !batchLenMatches || batch.aiReviewSummary.notRequested === 0} onClick={() => void startAiReview()}>
+              <button className="button primary ai-review-start-button" disabled={isActive || startingAiReview || !aiReviewConfigured || batch.aiReviewSummary.queued > 0 || batch.aiReviewSummary.reviewing > 0 || !processingSettled || !batchLenMatches || batch.aiReviewSummary.notRequested === 0} onClick={() => void startAiReview()}>
                 {startingAiReview ? "Menyiapkan Reviewer..." : "Jalankan Mock Evidence Review"}
               </button>
             ) : (
               <>
-                <button className="button primary" disabled={isActive || startingAiReview || !aiReviewConfigured || batch.aiReviewSummary.queued > 0 || batch.aiReviewSummary.reviewing > 0 || !processingSettled || !batchLenMatches || batch.aiReviewSummary.notRequested === 0} onClick={() => void startAiReview()}>
+                <button className="button primary ai-review-start-button" disabled={isActive || startingAiReview || !aiReviewConfigured || batch.aiReviewSummary.queued > 0 || batch.aiReviewSummary.reviewing > 0 || !processingSettled || !batchLenMatches || batch.aiReviewSummary.notRequested === 0} onClick={() => void startAiReview()}>
                   {startingAiReview ? "Menyiapkan AI Review..." : "Jalankan AI Review Semua Video"}
                 </button>
               </>
@@ -427,6 +504,7 @@ export function VideoBatchPanel({ onBatchChange, lenId, onLenIdChange, phase, on
             <div><span>Batch terakhir</span><strong>{batch.lenId || batch.batchId}</strong><small>{batch.originalZipFilename}</small></div>
             <span className={`status-pill ${statusClass}`}>{statusLabel(batch.status)}</span>
           </div>
+          {(batch.ignoredEntries?.length ?? 0) > 0 && <div className="batch-model-notice"><strong>{batch.ignoredEntries?.length} file dilewati saat upload</strong>{batch.ignoredEntries?.map((entry, index) => <p key={`${entry.filename}-${index}`}><strong>{entry.filename}</strong>: {entry.reason}</p>)}</div>}
           <div className="video-processing-progress">
             <div className="batch-progress-heading">
               <div className="process-title"><strong>Video Processing</strong><span className="status-pill gray">Computer Vision</span></div>
@@ -487,6 +565,8 @@ export function VideoBatchPanel({ onBatchChange, lenId, onLenIdChange, phase, on
                   </div>
                 </div>
                 {video.error && <small className="batch-video-error">{video.error}</small>}
+                {video.dateMismatch && <div className="batch-model-notice"><strong>⚠ Tanggal OCR berbeda dari tanggal GPS</strong><p>OCR: {video.recordingTimestamp ?? "Tidak terbaca"} · GPS: {batch.gpsAuditDate ?? "—"}. Video ditahan dan tidak akan dikirim ke AI Review sebelum ditangani.</p><div className="batch-actions"><button type="button" className="button primary small" onClick={() => void adjustVideoDate(video.videoId)}>Sesuaikan tanggal dengan GPS</button><button type="button" className="button secondary small" onClick={() => void deleteMismatchedVideo(video.videoId)}>Hapus video</button></div></div>}
+                {video.dateAdjustedToGps && <small className="batch-video-coordinate">Tanggal efektif disesuaikan ke GPS. Timestamp OCR asli: {video.originalRecordingTimestamp ?? "—"}</small>}
                 {video.coordinate && <small className="batch-video-coordinate">{video.coordinate.latitude.toFixed(6)}, {video.coordinate.longitude.toFixed(6)} · {video.coordinateSource ?? "GPS"}</small>}
                 {video.computerVisionSummary && (
                   <div className="batch-cv-statuses">
@@ -505,7 +585,7 @@ export function VideoBatchPanel({ onBatchChange, lenId, onLenIdChange, phase, on
                   <div className="batch-evidence-grid">
                     {video.computerVisionSummary.evidenceFrames.map((frame) => (
                       <button type="button" key={frame.url} className="batch-evidence-thumb" onClick={() => setSelectedEvidenceFrame({ url: frame.url, alt: `Bukti ${frame.categories.join(", ")} pada ${frame.frameTimeSeconds.toFixed(1)} detik`, label: `${frame.categories.join(" · ")} · ${frame.frameTimeSeconds.toFixed(1)}s` })} aria-label={`Perbesar bukti ${frame.categories.join(", ")}`}>
-                        <img src={frame.url} alt={`Bukti ${frame.categories.join(", ")} pada ${frame.frameTimeSeconds.toFixed(1)} detik`} loading="lazy"/>
+                        <AuthenticatedEvidenceImage url={frame.url} alt={`Bukti ${frame.categories.join(", ")} pada ${frame.frameTimeSeconds.toFixed(1)} detik`} loading="lazy"/>
                         <span>{frame.categories.join(" · ")} · {frame.frameTimeSeconds.toFixed(1)}s</span>
                       </button>
                     ))}
@@ -536,7 +616,7 @@ export function VideoBatchPanel({ onBatchChange, lenId, onLenIdChange, phase, on
         <div className="evidence-preview-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedEvidenceFrame(null); }}>
           <section className="evidence-preview-modal" role="dialog" aria-modal="true" aria-label="Preview frame bukti">
             <header><div><strong>Preview bukti kunjungan</strong><span>{selectedEvidenceFrame.label}</span></div><button type="button" className="evidence-preview-close" onClick={() => setSelectedEvidenceFrame(null)} aria-label="Tutup preview">×</button></header>
-            <img src={selectedEvidenceFrame.url} alt={selectedEvidenceFrame.alt}/>
+            <AuthenticatedEvidenceImage url={selectedEvidenceFrame.url} alt={selectedEvidenceFrame.alt} loading="eager"/>
           </section>
         </div>
       )}

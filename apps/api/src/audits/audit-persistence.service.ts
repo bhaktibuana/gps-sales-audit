@@ -442,6 +442,26 @@ export class AuditPersistenceService implements OnModuleDestroy {
     return this.get(auditId);
   }
 
+  async reopenAudit(auditId: string, actor: { userId: string; fullName: string; role: string }) {
+    await this.ensureSchema();
+    const client = await this.getPool().connect();
+    try {
+      await client.query("BEGIN");
+      const runResult = await client.query("SELECT * FROM audit_runs WHERE audit_id = $1 FOR UPDATE", [auditId]);
+      const run = runResult.rows[0];
+      if (!run) throw new NotFoundException("Audit tidak ditemukan.");
+      if (run.status !== "FINALIZED") throw new BadRequestException("Audit belum diterbitkan atau sudah dalam status dapat diedit.");
+      await client.query("UPDATE audit_runs SET status = 'DRAFT', completed_at = NULL, updated_at = NOW() WHERE audit_id = $1", [auditId]);
+      await client.query(
+        `INSERT INTO audit_events (audit_id, event_type, message, details) VALUES ($1, 'AUDIT_REOPENED', $2, $3::jsonb)`,
+        [auditId, `Audit dibuka kembali untuk koreksi oleh ${actor.fullName}.`, JSON.stringify({ actorUserId: actor.userId, actorRole: actor.role, previousStatus: run.status })],
+      );
+      await client.query("COMMIT");
+    } catch (error) { await client.query("ROLLBACK"); throw error; }
+    finally { client.release(); }
+    return this.get(auditId);
+  }
+
   async saveArtifact(auditId: string, artifactKey: string, input: { filename?: string; data?: unknown }) {
     await this.ensureSchema();
     const auditRun = await this.findRun(auditId);
@@ -692,19 +712,45 @@ export class AuditPersistenceService implements OnModuleDestroy {
     const validVisitedKeys = new Set(videos
       .filter((video) => String(video.customerMatch?.status ?? "").toUpperCase() === "PASS" && String(video.customerMatch?.customerCode ?? "").trim() && String(video.customerMatch?.customerType ?? "").trim())
       .map((video) => `${String(video.customerMatch?.customerCode ?? "").trim()}::${String(video.customerMatch?.customerType ?? "").trim()}`));
+    const customerGeofenceM = Number(gpsAudit?.parameters?.customerGeofenceM ?? 50);
+    const hasVerifiedScope = scopeCanLink && Number.isFinite(customerGeofenceM) && customerGeofenceM > 0;
     for (const customer of customers) {
       const code = String(customer.code ?? "").trim();
       const type = String(customer.type ?? "").trim();
       if (!code || !type || validVisitedKeys.has(`${code}::${type}`)) continue;
       const subjectId = `${code}:${type}`;
+      const customerCoordinate = { latitude: Number(customer.latitude), longitude: Number(customer.longitude) };
+      const hasCustomerCoordinate = Number.isFinite(customerCoordinate.latitude) && Number.isFinite(customerCoordinate.longitude);
+      // Distinguish a truly absent field video from a video that exists nearby
+      // but has not been linked/validated by AI. Only the former is auto-decided.
+      const nearbyVideos = hasVerifiedScope && hasCustomerCoordinate
+        ? videos.filter((video) => {
+            const coordinate = video.coordinate;
+            if (!coordinate || !Number.isFinite(Number(coordinate.latitude)) || !Number.isFinite(Number(coordinate.longitude))) return false;
+            return gpsDistanceMeters(customerCoordinate, coordinate) <= customerGeofenceM;
+          })
+        : [];
+      const noVideoWithinRadius = hasVerifiedScope && hasCustomerCoordinate && nearbyVideos.length === 0;
       candidates.push({
         subjectType: "CUSTOMER_VISIT",
         subjectId,
-        title: `Tidak ditemukan video kunjungan valid · ${code}${type} · ${String(customer.name ?? "Pelanggan")}`,
-        systemStatus: "NO_VALID_VIDEO",
-        systemReason: "Sistem tidak menemukan video yang berstatus VALID dan terhubung dengan pelanggan ini. Periksa bukti video atau kondisi akses lapangan sebelum menetapkan pelanggaran tidak dikunjungi.",
-        payload: { customer: { code, type, name: String(customer.name ?? ""), latitude: Number(customer.latitude), longitude: Number(customer.longitude) }, finding: "NO_VALID_VIDEO" },
-      });
+        title: noVideoWithinRadius
+          ? `Tidak ada video kunjungan · ${code}${type} · ${String(customer.name ?? "Pelanggan")}`
+          : `Tidak ditemukan video kunjungan valid · ${code}${type} · ${String(customer.name ?? "Pelanggan")}`,
+        systemStatus: noVideoWithinRadius ? "NO_VIDEO_WITHIN_RADIUS" : "NO_VALID_VIDEO",
+        systemReason: noVideoWithinRadius
+          ? `Tidak ditemukan satu pun video evidence dalam radius ${customerGeofenceM} meter dari titik pelanggan. Temuan otomatis diputuskan INVALID karena tidak ada video kunjungan.`
+          : "Sistem tidak menemukan video yang berstatus VALID dan terhubung dengan pelanggan ini. Karena video mungkin tersedia di sekitar titik pelanggan, pemeriksaan manual tetap diperlukan.",
+        payload: {
+          customer: { code, type, name: String(customer.name ?? ""), latitude: customerCoordinate.latitude, longitude: customerCoordinate.longitude },
+          finding: noVideoWithinRadius ? "NO_VIDEO_WITHIN_RADIUS" : "NO_VALID_VIDEO",
+          noVideoWithinRadius,
+          customerGeofenceM,
+          nearbyVideoIds: nearbyVideos.map((video) => String(video.videoId ?? "")).filter(Boolean),
+          evidenceVideoId: null,
+        },
+        ...(noVideoWithinRadius ? { autoDecision: true } : {}),
+      } as any);
     }
 
     // A single audit/source pair may appear from several detection signals. Keep one case
@@ -729,27 +775,52 @@ export class AuditPersistenceService implements OnModuleDestroy {
       const sourceChanged = Boolean(previousCase && previousCase.source_fingerprint !== fingerprint);
       const wasInactive = Boolean(previousCase && !previousCase.is_active);
       const upsert = await pool.query(
-        `INSERT INTO audit_review_cases (case_id, audit_id, subject_type, subject_id, title, system_status, system_reason, payload, source_fingerprint, is_active, inactive_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,TRUE,NULL)
+        `INSERT INTO audit_review_cases (case_id, audit_id, subject_type, subject_id, title, system_status, system_reason, payload, source_fingerprint, is_active, inactive_at, review_status, human_decision, reason_code, notes, decided_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,TRUE,NULL,
+           CASE WHEN $10::boolean THEN 'DECIDED' ELSE 'OPEN' END,
+           CASE WHEN $10::boolean THEN 'CONFIRMED_VIOLATION' ELSE NULL END,
+           CASE WHEN $10::boolean THEN 'INSUFFICIENT_EVIDENCE' ELSE NULL END,
+           CASE WHEN $10::boolean THEN 'Tidak ada video kunjungan.' ELSE NULL END,
+           CASE WHEN $10::boolean THEN NOW() ELSE NULL END)
          ON CONFLICT (audit_id, subject_type, subject_id) DO UPDATE SET
            title = EXCLUDED.title, system_status = EXCLUDED.system_status,
            system_reason = EXCLUDED.system_reason, payload = EXCLUDED.payload,
-           review_status = CASE WHEN audit_review_cases.source_fingerprint IS DISTINCT FROM EXCLUDED.source_fingerprint THEN 'OPEN' ELSE audit_review_cases.review_status END,
-           human_decision = CASE WHEN audit_review_cases.source_fingerprint IS DISTINCT FROM EXCLUDED.source_fingerprint THEN NULL ELSE audit_review_cases.human_decision END,
-           reason_code = CASE WHEN audit_review_cases.source_fingerprint IS DISTINCT FROM EXCLUDED.source_fingerprint THEN NULL ELSE audit_review_cases.reason_code END,
-           notes = CASE WHEN audit_review_cases.source_fingerprint IS DISTINCT FROM EXCLUDED.source_fingerprint THEN NULL ELSE audit_review_cases.notes END,
+           review_status = CASE
+             WHEN audit_review_cases.source_fingerprint IS DISTINCT FROM EXCLUDED.source_fingerprint AND $10::boolean THEN 'DECIDED'
+             WHEN audit_review_cases.source_fingerprint IS DISTINCT FROM EXCLUDED.source_fingerprint THEN 'OPEN'
+             WHEN $10::boolean AND audit_review_cases.review_status = 'OPEN' AND audit_review_cases.human_decision IS NULL THEN 'DECIDED'
+             ELSE audit_review_cases.review_status END,
+           human_decision = CASE
+             WHEN audit_review_cases.source_fingerprint IS DISTINCT FROM EXCLUDED.source_fingerprint AND $10::boolean THEN 'CONFIRMED_VIOLATION'
+             WHEN audit_review_cases.source_fingerprint IS DISTINCT FROM EXCLUDED.source_fingerprint THEN NULL
+             WHEN $10::boolean AND audit_review_cases.review_status = 'OPEN' AND audit_review_cases.human_decision IS NULL THEN 'CONFIRMED_VIOLATION'
+             ELSE audit_review_cases.human_decision END,
+           reason_code = CASE
+             WHEN audit_review_cases.source_fingerprint IS DISTINCT FROM EXCLUDED.source_fingerprint AND $10::boolean THEN 'INSUFFICIENT_EVIDENCE'
+             WHEN audit_review_cases.source_fingerprint IS DISTINCT FROM EXCLUDED.source_fingerprint THEN NULL
+             WHEN $10::boolean AND audit_review_cases.review_status = 'OPEN' AND audit_review_cases.human_decision IS NULL THEN 'INSUFFICIENT_EVIDENCE'
+             ELSE audit_review_cases.reason_code END,
+           notes = CASE
+             WHEN audit_review_cases.source_fingerprint IS DISTINCT FROM EXCLUDED.source_fingerprint AND $10::boolean THEN 'Tidak ada video kunjungan.'
+             WHEN audit_review_cases.source_fingerprint IS DISTINCT FROM EXCLUDED.source_fingerprint THEN NULL
+             WHEN $10::boolean AND audit_review_cases.review_status = 'OPEN' AND audit_review_cases.human_decision IS NULL THEN 'Tidak ada video kunjungan.'
+             ELSE audit_review_cases.notes END,
+           decided_at = CASE
+             WHEN audit_review_cases.source_fingerprint IS DISTINCT FROM EXCLUDED.source_fingerprint AND $10::boolean THEN NOW()
+             WHEN audit_review_cases.source_fingerprint IS DISTINCT FROM EXCLUDED.source_fingerprint THEN NULL
+             WHEN $10::boolean AND audit_review_cases.review_status = 'OPEN' AND audit_review_cases.human_decision IS NULL THEN NOW()
+             ELSE audit_review_cases.decided_at END,
            manual_overrides = CASE WHEN audit_review_cases.source_fingerprint IS DISTINCT FROM EXCLUDED.source_fingerprint THEN '{}'::jsonb ELSE audit_review_cases.manual_overrides END,
            manual_override_notes = CASE WHEN audit_review_cases.source_fingerprint IS DISTINCT FROM EXCLUDED.source_fingerprint THEN NULL ELSE audit_review_cases.manual_override_notes END,
            reviewer_user_id = CASE WHEN audit_review_cases.source_fingerprint IS DISTINCT FROM EXCLUDED.source_fingerprint THEN NULL ELSE audit_review_cases.reviewer_user_id END,
            reviewer_name = CASE WHEN audit_review_cases.source_fingerprint IS DISTINCT FROM EXCLUDED.source_fingerprint THEN NULL ELSE audit_review_cases.reviewer_name END,
            reviewer_role = CASE WHEN audit_review_cases.source_fingerprint IS DISTINCT FROM EXCLUDED.source_fingerprint THEN NULL ELSE audit_review_cases.reviewer_role END,
-           decided_at = CASE WHEN audit_review_cases.source_fingerprint IS DISTINCT FROM EXCLUDED.source_fingerprint THEN NULL ELSE audit_review_cases.decided_at END,
            source_fingerprint = EXCLUDED.source_fingerprint,
            is_active = CASE WHEN audit_review_cases.source_fingerprint IS DISTINCT FROM EXCLUDED.source_fingerprint THEN TRUE ELSE audit_review_cases.is_active END,
            inactive_at = CASE WHEN audit_review_cases.source_fingerprint IS DISTINCT FROM EXCLUDED.source_fingerprint THEN NULL ELSE audit_review_cases.inactive_at END,
            updated_at = NOW()
          RETURNING case_id, (xmax = 0) AS inserted`,
-        [caseId, auditId, item.subjectType, item.subjectId, item.title, item.systemStatus, item.systemReason, serializedPayload, fingerprint],
+        [caseId, auditId, item.subjectType, item.subjectId, item.title, item.systemStatus, item.systemReason, serializedPayload, fingerprint, Boolean((item as any).autoDecision)],
       );
       const savedCaseId = String(upsert.rows[0].case_id);
       if (upsert.rows[0]?.inserted) {
@@ -758,6 +829,13 @@ export class AuditPersistenceService implements OnModuleDestroy {
            VALUES ($1, 'System', 'SYSTEM', 'CASE_CREATED', $2, $3::jsonb)`,
           [savedCaseId, item.systemStatus, JSON.stringify({ subjectType: item.subjectType, subjectId: item.subjectId })],
         );
+        if ((item as any).autoDecision) {
+          await pool.query(
+            `INSERT INTO audit_review_case_events (case_id, actor_name, actor_role, action, new_decision, reason_code, notes, details)
+             VALUES ($1, 'System', 'SYSTEM', 'AUTO_DECISION_NO_VIDEO', 'CONFIRMED_VIOLATION', 'INSUFFICIENT_EVIDENCE', 'Tidak ada video kunjungan.', $2::jsonb)`,
+            [savedCaseId, JSON.stringify({ result: 'INVALID', evidenceVideoId: null, customerGeofenceM: (item.payload as any).customerGeofenceM })],
+          );
+        }
       } else if (sourceChanged || wasInactive) {
         await pool.query(
           `INSERT INTO audit_review_case_events (case_id, actor_name, actor_role, action, previous_decision, details)
@@ -1110,6 +1188,50 @@ export class AuditPersistenceService implements OnModuleDestroy {
       const message = error instanceof Error ? error.message : String(error);
       throw new ServiceUnavailableException(`Artifact tidak dapat dibaca dari storage: ${message}`);
     }
+  }
+
+  async deleteAudit(auditId: string) {
+    await this.ensureSchema();
+    const pool = this.getPool();
+    const client = await pool.connect();
+    let artifactPaths: string[] = [];
+    let batchId: string | null = null;
+    let deleteBatchStorage = false;
+    try {
+      await client.query("BEGIN");
+      const found = await client.query<AuditRunRow>("SELECT * FROM audit_runs WHERE audit_id = $1 FOR UPDATE", [auditId]);
+      const audit = found.rows[0];
+      if (!audit) throw new NotFoundException("Audit tidak ditemukan.");
+      if (audit.status === "FINALIZED") {
+        const pending = await client.query(`SELECT COUNT(*)::int AS count FROM audit_review_cases WHERE audit_id = $1 AND is_active = TRUE AND review_status <> 'DECIDED'`, [auditId]);
+        if (Number(pending.rows[0]?.count ?? 0) === 0) throw new BadRequestException("Audit berstatus Completed tidak dapat dihapus.");
+      }
+      batchId = audit.video_batch_id;
+      const artifacts = await client.query("SELECT relative_path FROM audit_artifacts WHERE audit_id = $1", [auditId]);
+      artifactPaths = artifacts.rows.map((row) => String(row.relative_path));
+      await client.query("DELETE FROM audit_runs WHERE audit_id = $1", [auditId]);
+      if (batchId) {
+        const refs = await client.query("SELECT COUNT(*)::int AS count FROM audit_runs WHERE video_batch_id = $1", [batchId]);
+        deleteBatchStorage = Number(refs.rows[0]?.count ?? 0) === 0;
+      }
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+    const root = resolve(this.storageRoot);
+    for (const relativePath of artifactPaths) {
+      const filePath = resolve(root, relativePath);
+      if (filePath !== root && filePath.startsWith(`${root}${sep}`)) await rm(filePath, { force: true });
+    }
+    if (deleteBatchStorage && batchId) {
+      const batchRoot = resolve(root, "video-batches", batchId);
+      const batchParent = resolve(root, "video-batches");
+      if (batchRoot.startsWith(`${batchParent}${sep}`)) await rm(batchRoot, { recursive: true, force: true });
+    }
+    return { auditId, deleted: true, evidenceDeleted: deleteBatchStorage, evidencePreservedForOtherAudits: Boolean(batchId && !deleteBatchStorage) };
   }
 
   async deleteArtifact(auditId: string, artifactKey: string) {

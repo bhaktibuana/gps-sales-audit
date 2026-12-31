@@ -248,6 +248,11 @@ export async function createAuditRun(input: { lenId?: string; salesName?: string
   return readApiPayload<AuditRunRecord>(response, "Gagal membuat audit run");
 }
 
+export async function deleteAuditRun(auditId: string): Promise<{ auditId: string; deleted: boolean; evidenceDeleted: boolean; evidencePreservedForOtherAudits: boolean }> {
+  const response = await fetch(`/api/audits/${encodeURIComponent(auditId)}`, { method: "DELETE" });
+  return readApiPayload(response, "Gagal menghapus audit");
+}
+
 export async function updateAuditRun(auditId: string, input: Partial<AuditRunRecord>): Promise<AuditRunRecord> {
   const response = await fetch(`/api/audits/${encodeURIComponent(auditId)}`, {
     method: "PATCH",
@@ -309,6 +314,10 @@ export async function getAuditRun(auditId: string): Promise<AuditRunRecord> {
 export interface VideoBatchReuseReadiness {
   batchId: string;
   canReuse: boolean;
+  canReuseProcessing: boolean;
+  canReuseAiReview: boolean;
+  processingReasons: string[];
+  aiReviewReasons: string[];
   reasons: string[];
   originalZipFilename: string;
   lenId: string | null;
@@ -324,6 +333,13 @@ export interface VideoBatchReuseReadiness {
 export async function getVideoBatchReuseReadiness(batchId: string): Promise<VideoBatchReuseReadiness> {
   const response = await fetch(`/api/videos/batches/${encodeURIComponent(batchId)}/reuse-readiness`);
   return readApiPayload<VideoBatchReuseReadiness>(response, "Gagal memeriksa kesiapan reuse video");
+}
+
+export async function createVideoBatchReuse(batchId: string, mode: "PROCESSING" | "AI_REVIEW"): Promise<{ sourceBatchId: string; batchId: string; mode: "PROCESSING" | "AI_REVIEW" }> {
+  const response = await fetch(`/api/videos/batches/${encodeURIComponent(batchId)}/reuse`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode }),
+  });
+  return readApiPayload(response, "Gagal menggunakan ulang video dari Audit History");
 }
 
 export async function getAuditArtifact<T>(auditId: string, key: string): Promise<T> {
@@ -496,6 +512,11 @@ export async function saveReviewCaseCustomerLink(caseId: string, input: { manual
 export async function finalizeAudit(auditId: string): Promise<AuditRunRecord> {
   const response = await fetch(`/api/audits/${encodeURIComponent(auditId)}/finalize`, { method: "POST", headers: authHeaders() });
   return readApiPayload<AuditRunRecord>(response, "Gagal menerbitkan audit");
+}
+
+export async function reopenAudit(auditId: string): Promise<AuditRunRecord> {
+  const response = await fetch(`/api/audits/${encodeURIComponent(auditId)}/reopen`, { method: "POST", headers: authHeaders() });
+  return readApiPayload<AuditRunRecord>(response, "Gagal membuka kembali audit");
 }
 
 export async function syncAuditReviewCases(auditId: string): Promise<{ auditId: string; synchronized: boolean }> {

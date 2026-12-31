@@ -6,7 +6,7 @@
 2. Set `AI_PROVIDER=openai`.
 3. Set `OPENAI_API_KEY` to an API key from the OpenAI Platform project that has billing enabled.
 4. Set `OPENAI_MODEL=gpt-6-luna` (or leave it empty to use the same default).
-5. Keep `AI_REVIEW_PILOT_LIMIT=10`, `AI_REVIEW_MAX_FRAMES=5`, and `AI_REVIEW_QUEUE_CONCURRENCY=1` for the first test.
+5. Keep `AI_REVIEW_PILOT_LIMIT=10`, `AI_REVIEW_MAX_FRAMES=8`, and `AI_REVIEW_QUEUE_CONCURRENCY=1` for the first test.
 6. Restart the API so it reloads `.env`.
 7. Confirm the AI Review configuration panel shows `gpt-6-luna`, not `SIMULATED`.
 

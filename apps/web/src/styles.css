@@ -3228,3 +3228,76 @@ select:disabled { cursor: not-allowed; opacity: .6; }
 .audit-map-modal-body .map-viewer { min-height: 100%; }
 .audit-map-modal > footer { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 20px; border-top: 1px solid #e9edf3; }
 @media(max-width:650px) { .auth-card { padding: 27px 22px; }.audit-map-modal-backdrop { padding: 8px; }.audit-map-modal { width: 100%; height: 96vh; border-radius: 12px; }.audit-map-modal > header { padding: 14px; }.audit-map-modal-body { padding: 8px; }.audit-map-modal > footer { align-items: flex-start; flex-direction: column; padding: 10px 14px; }.profile-trigger-copy { display: none; } }
+
+.batch-evidence-image-loading,
+.batch-evidence-image-error {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  min-height: 96px;
+  padding: 10px;
+  color: #8491a5;
+  font-size: 11px;
+  text-align: center;
+  background: #f3f5f8;
+  border-radius: 8px;
+}
+.batch-evidence-image-error { color: #b45309; }
+
+
+/* v1.7.36: dual-action Audit History reuse rows */
+.reuse-audit-actions { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:8px; }
+.reuse-audit-actions .button { white-space:nowrap; }
+@media(max-width:760px) { .reuse-audit-actions { justify-content:stretch; } .reuse-audit-actions .button { flex:1 1 100%; } }
+
+/* v1.7.37: AI Model Laboratory selector */
+.ai-model-selector { display:flex; flex-direction:column; gap:6px; min-width:220px; color:#526078; font-size:12px; font-weight:700; }
+.ai-model-selector select { min-height:38px; border:1px solid #dfe5ee; border-radius:8px; padding:8px 11px; background:#fff; color:#26344c; font:inherit; font-weight:600; }
+
+
+/* v1.7.42: match AI model selector height to compact review button */
+.guided-review-panel .ai-review-actions {
+  display: grid;
+  grid-template-columns: minmax(280px, 1fr) auto;
+  align-items: end;
+  gap: 18px;
+}
+.guided-review-panel .ai-review-actions .ai-model-selector {
+  width: 100%;
+  min-width: 0;
+}
+.guided-review-panel .ai-review-actions .ai-model-selector select {
+  width: 100%;
+  height: 48px;
+  min-height: 48px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  padding: 0 14px;
+  font-size: 15px;
+}
+.guided-review-panel .ai-review-actions .ai-review-start-button {
+  width: auto;
+  min-width: 0;
+  height: 48px;
+  min-height: 48px;
+  max-width: 100%;
+  box-sizing: border-box;
+  border-radius: 10px;
+  padding: 0 22px;
+  font-size: 15px;
+  line-height: 1;
+  white-space: nowrap;
+  justify-self: start;
+  align-self: end;
+}
+@media (max-width: 760px) {
+  .guided-review-panel .ai-review-actions {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .guided-review-panel .ai-review-actions .ai-review-start-button {
+    width: auto;
+    justify-self: stretch;
+    white-space: normal;
+  }
+}

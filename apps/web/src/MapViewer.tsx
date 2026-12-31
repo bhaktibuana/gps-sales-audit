@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { AuthenticatedVideo } from "./AuthenticatedVideo";
 import type { GpsAuditResult, ReviewCaseRecord } from "./lib/api";
 
 declare global {
@@ -732,9 +733,7 @@ export function MapViewer({ gpsAudit, reviewCases = EMPTY_REVIEW_CASES, finalAud
           {selectedVideoStreamUrl ? (
             <div className="map-video-player-block">
               <div><strong>Video kunjungan</strong><span>Putar bukti asli yang terkait dengan titik lokasi ini.</span></div>
-              <video key={selectedVideo.videoId} className="map-video-player" controls playsInline preload="metadata" src={selectedVideoStreamUrl}>
-                Browser tidak mendukung pemutaran video ini.
-              </video>
+              <AuthenticatedVideo key={selectedVideo.videoId} className="map-video-player" playsInline preload="metadata" src={selectedVideoStreamUrl} />
             </div>
           ) : (
             <div className="map-video-unavailable"><strong>Video asli belum dapat diputar</strong><span>Referensi batch video tidak tersedia pada data Final Audit ini. Koordinat dan bukti audit tetap dapat diperiksa.</span></div>

@@ -30,7 +30,7 @@ Copy `.env.example` to `.env`, then configure the API key on the backend only:
 AI_PROVIDER=openai
 OPENAI_API_KEY=your_openai_api_key
 OPENAI_MODEL=gpt-6-luna
-AI_REVIEW_MAX_FRAMES=5
+AI_REVIEW_MAX_FRAMES=8
 AI_REVIEW_QUEUE_CONCURRENCY=1
 ```
 
@@ -47,7 +47,7 @@ AI_REVIEW_QUEUE_CONCURRENCY=1
 
 ### AI decision policy and automatic validity
 
-The visual reviewer evaluates all selected frames together and should choose PASS/FAIL when evidence supports a decision; REVIEW is reserved for genuinely indeterminate evidence. One clear frame is sufficient for a visual PASS. The default maximum is 8 selected frames per video (`AI_REVIEW_MAX_FRAMES=5`).
+The visual reviewer evaluates all selected frames together and should choose PASS/FAIL when evidence supports a decision; REVIEW is reserved for genuinely indeterminate evidence. One clear frame is sufficient for a visual PASS. The default maximum is 8 selected frames per video (`AI_REVIEW_MAX_FRAMES=8`).
 
 Automatic video VALID requires all four mandatory criteria to be PASS: **Poster PASS + Human PASS + Shop PASS + Customer Match PASS**. Human REVIEW or FAIL can never be compensated for by the other criteria. A measured GPS stop duration violation or another location blocker can still prevent automatic VALID. Each Final Audit video now includes `validityCriteria` diagnostics and `autoPassEligible`.
 

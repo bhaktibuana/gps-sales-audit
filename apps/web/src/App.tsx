@@ -12,6 +12,7 @@ import {
   updateAuditRun,
   saveAuditArtifact,
   deleteAuditArtifact,
+  deleteAuditRun,
   listAuditRuns,
   getAuditRun,
   getAuditArtifact,
@@ -30,6 +31,7 @@ import {
   type ImportResult,
   type AuditRunRecord,
   getVideoBatchReuseReadiness,
+  createVideoBatchReuse,
 } from "./lib/api";
 
 type Section = "overview" | "imports" | "audit" | "reviewQueue" | "investigation" | "history" | "map" | "report" | "settings";
@@ -117,12 +119,13 @@ function App() {
   const [auditLoading, setAuditLoading] = useState(false);
   const [latestVideoBatchId, setLatestVideoBatchId] = useState<string | null>(null);
   const [reusedVideoBatch, setReusedVideoBatch] = useState(false);
+  const [reusedAiReviewAvailable, setReusedAiReviewAvailable] = useState(false);
   const [reusedSourceAuditId, setReusedSourceAuditId] = useState<string | null>(null);
   const [reuseLoadingAuditId, setReuseLoadingAuditId] = useState<string | null>(null);
   const [reuseModalOpen, setReuseModalOpen] = useState(false);
   const [reuseSearch, setReuseSearch] = useState("");
   const [reusePage, setReusePage] = useState(1);
-  const [reuseCandidates, setReuseCandidates] = useState<AuditRunRecord[]>([]);
+  const [reuseCandidates, setReuseCandidates] = useState<Array<AuditRunRecord & { reuseProcessingReady?: boolean; reuseAiReviewReady?: boolean }>>([]);
   const [reuseTotal, setReuseTotal] = useState(0);
   const [reuseModalLoading, setReuseModalLoading] = useState(false);
   const [reuseModalError, setReuseModalError] = useState<string | null>(null);
@@ -152,7 +155,6 @@ function App() {
   const [historyPageSize, setHistoryPageSize] = useState(25);
   const [historySearch, setHistorySearch] = useState("");
   const [historyWorkflowStatus, setHistoryWorkflowStatus] = useState("");
-  const [historyDecision, setHistoryDecision] = useState("");
   const [historyLen, setHistoryLen] = useState("");
   const [historySales, setHistorySales] = useState("");
   const [historyDateFrom, setHistoryDateFrom] = useState("");
@@ -222,7 +224,7 @@ function App() {
       const result = await listAuditRuns({
         search: search.trim() || undefined,
         workflowStatus: historyWorkflowStatus || undefined,
-        decision: historyDecision || undefined,
+        
         lenId: historyLen || undefined,
         salesName: historySales || undefined,
         dateFrom: historyDateFrom || undefined,
@@ -244,7 +246,7 @@ function App() {
     } finally {
       if (requestId === historyRequestIdRef.current) setHistoryLoading(false);
     }
-  }, [historySearch, historyWorkflowStatus, historyDecision, historyLen, historySales, historyDateFrom, historyDateTo, historySortBy, historySortOrder, historyPage, historyPageSize]);
+  }, [historySearch, historyWorkflowStatus, historyLen, historySales, historyDateFrom, historyDateTo, historySortBy, historySortOrder, historyPage, historyPageSize]);
 
   const navigateHistoryPage = (nextPage: number) => {
     if (nextPage === historyPage) return;
@@ -258,7 +260,7 @@ function App() {
   };
 
   const resetHistoryFilters = () => {
-    setHistorySearch(""); setHistoryWorkflowStatus(""); setHistoryDecision("");
+    setHistorySearch(""); setHistoryWorkflowStatus("");
     setHistoryLen(""); setHistorySales(""); setHistoryDateFrom(""); setHistoryDateTo(""); setHistoryDatePreset("CUSTOM");
     setHistoryPage(1);
   };
@@ -283,9 +285,16 @@ function App() {
   };
 
   useEffect(() => {
+    // Do not request protected audit data until the initial session check has
+    // completed and an authenticated user is available. This avoids a false
+    // 401/storage warning during the login-to-workspace transition.
+    if (!authReady || !authUser) {
+      setStorageWarning(null);
+      return;
+    }
     const timer = window.setTimeout(() => { void refreshAuditHistory(historySearch); }, 250);
     return () => window.clearTimeout(timer);
-  }, [historySearch, refreshAuditHistory]);
+  }, [authReady, authUser, historySearch, refreshAuditHistory]);
 
   useEffect(() => {
     let active = true;
@@ -372,6 +381,7 @@ function App() {
     setFocusVideoId(null);
     setLatestVideoBatchId(null);
     setReusedVideoBatch(false);
+    setReusedAiReviewAvailable(false);
     setReusedSourceAuditId(null);
     setVideoProcessing(null);
     setVideoValidation(null);
@@ -394,6 +404,7 @@ function App() {
   const handleVideoBatchChange = useCallback((batchId: string | null) => {
     setLatestVideoBatchId(batchId);
     setReusedVideoBatch(false);
+    setReusedAiReviewAvailable(false);
     setReusedSourceAuditId(null);
     if (!batchId) return;
     setFinalAudit(null);
@@ -451,6 +462,7 @@ function App() {
             sourceAuditId: reusedSourceAuditId,
             sourceBatchId: batchId,
             sourceLenId: data?.lenId ?? null,
+            reuseMode: reusedAiReviewAvailable ? "AI_REVIEW" : "PROCESSING",
           },
         } : data;
         setVideoValidation(auditScopedValidation as Record<string, any>);
@@ -490,22 +502,22 @@ function App() {
       const eligible = auditRuns.filter((item) =>
         item.videoBatchId &&
         item.auditId !== activeAuditIdRef.current &&
-        ["AI_REVIEW_COMPLETED", "FINALIZED"].includes(item.status)
+        ["VIDEO_PROCESSING", "AI_REVIEW_COMPLETED", "FINALIZED"].includes(item.status)
       );
 
       // Check readiness in small concurrent groups to avoid flooding the API.
-      const ready: AuditRunRecord[] = [];
+      const ready: Array<AuditRunRecord & { reuseProcessingReady?: boolean; reuseAiReviewReady?: boolean }> = [];
       for (let index = 0; index < eligible.length; index += 8) {
         const group = eligible.slice(index, index + 8);
         const checks = await Promise.all(group.map(async (item) => {
           try {
             const readiness = await getVideoBatchReuseReadiness(item.videoBatchId!);
-            return readiness.canReuse ? item : null;
+            return readiness.canReuseProcessing ? { ...item, reuseProcessingReady: true, reuseAiReviewReady: readiness.canReuseAiReview } : null;
           } catch {
             return null;
           }
         }));
-        ready.push(...checks.filter((item): item is AuditRunRecord => item !== null));
+        ready.push(...checks.filter((item): item is AuditRunRecord & { reuseProcessingReady: boolean; reuseAiReviewReady: boolean } => item !== null));
       }
 
       setReuseCandidates(ready);
@@ -526,24 +538,28 @@ function App() {
     void loadReuseCandidates(1, reuseSearch);
   }
 
-  async function handleReusePreviousAudit(source: AuditRunRecord) {
+  async function handleReusePreviousAudit(source: AuditRunRecord, mode: "PROCESSING" | "AI_REVIEW") {
     if (!source.videoBatchId) return;
     setReuseLoadingAuditId(source.auditId);
     setError(null);
     setStorageWarning(null);
     try {
       const readiness = await getVideoBatchReuseReadiness(source.videoBatchId);
-      if (!readiness.canReuse) {
-        throw new Error(readiness.reasons.join(" ") || "Batch video belum memenuhi syarat reuse.");
+      const ready = mode === "PROCESSING" ? readiness.canReuseProcessing : readiness.canReuseAiReview;
+      if (!ready) {
+        const reasons = mode === "PROCESSING" ? readiness.processingReasons : readiness.aiReviewReasons;
+        throw new Error(reasons.join(" ") || "Batch video belum memenuhi syarat reuse.");
       }
+      const reused = await createVideoBatchReuse(source.videoBatchId, mode);
       const targetAuditId = activeAuditIdRef.current ?? await ensureActiveAudit();
       const updated = await updateAuditRun(targetAuditId, {
-        videoBatchId: source.videoBatchId,
-        status: "VIDEO_PROCESSING",
+        videoBatchId: reused.batchId,
+        status: mode === "AI_REVIEW" ? "AI_REVIEW_COMPLETED" : "VIDEO_PROCESSING",
       });
       setAuditHistory((current) => [updated, ...current.filter((item) => item.auditId !== updated.auditId)]);
-      setLatestVideoBatchId(source.videoBatchId);
+      setLatestVideoBatchId(reused.batchId);
       setReusedVideoBatch(true);
+      setReusedAiReviewAvailable(mode === "AI_REVIEW");
       setReusedSourceAuditId(source.auditId);
       setFinalAudit(null);
       setVideoProcessing(null);
@@ -554,15 +570,19 @@ function App() {
         await appendAuditEvent(targetAuditId, "VIDEO_BATCH_REUSED", "Video batch digunakan kembali dari audit sebelumnya.", {
           sourceAuditId: source.auditId,
           sourceVideoBatchId: source.videoBatchId,
+          reusedVideoBatchId: reused.batchId,
+          reuseMode: mode,
           sourceLenId: source.lenId,
           videoCount: readiness.summary.total,
         });
       } catch (cause) {
         setStorageWarning(`Batch berhasil direuse, tetapi audit trail gagal disimpan: ${cause instanceof Error ? cause.message : String(cause)}`);
       }
-      setWorkflowStep("review");
+      setWorkflowStep(mode === "PROCESSING" ? "videos" : "review");
       setReuseModalOpen(false);
-      setSuccess(`Berhasil menggunakan ${readiness.summary.total} video dari ${source.auditId}. Video Processing dan AI Review tidak dijalankan ulang.`);
+      setSuccess(mode === "PROCESSING"
+        ? `Berhasil menggunakan ${readiness.summary.total} video dan hasil Computer Vision dari ${source.auditId}. AI Review siap dijalankan ulang.`
+        : `Berhasil menggunakan ${readiness.summary.total} video beserta hasil AI Review dari ${source.auditId}.`);
       void refreshAuditHistory(historySearch);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Video dari audit sebelumnya tidak dapat digunakan.");
@@ -599,6 +619,7 @@ function App() {
         setFinalAudit(null);
         setLatestVideoBatchId(null);
         setReusedVideoBatch(false);
+        setReusedAiReviewAvailable(false);
         setReusedSourceAuditId(null);
         setVideoProcessing(null);
         setVideoValidation(null);
@@ -631,6 +652,7 @@ function App() {
         setFinalAudit(null);
         setLatestVideoBatchId(null);
         setReusedVideoBatch(false);
+        setReusedAiReviewAvailable(false);
         setReusedSourceAuditId(null);
         setVideoProcessing(null);
         setVideoValidation(null);
@@ -847,6 +869,7 @@ function App() {
       const reuseEvent = record.events?.find((event) => event.type === "VIDEO_BATCH_REUSED");
       const reuseMetadata = validationResult?.reuse as Record<string, unknown> | undefined;
       setReusedVideoBatch(Boolean(reuseEvent || reuseMetadata));
+      setReusedAiReviewAvailable(Boolean(reuseEvent && (reuseEvent.details?.reuseMode === "AI_REVIEW" || ["AI_REVIEW_COMPLETED", "FINALIZED"].includes(record.status)) || reuseMetadata?.reuseMode === "AI_REVIEW"));
       const eventSourceAuditId = reuseEvent?.details?.sourceAuditId;
       const artifactSourceAuditId = reuseMetadata?.sourceAuditId;
       setReusedSourceAuditId(typeof eventSourceAuditId === "string" ? eventSourceAuditId : typeof artifactSourceAuditId === "string" ? artifactSourceAuditId : null);
@@ -967,18 +990,21 @@ function App() {
               </div>}
               {reuseModalOpen && <div className="reuse-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setReuseModalOpen(false); }}>
                 <section className="reuse-modal" role="dialog" aria-modal="true" aria-labelledby="reuse-modal-title">
-                  <header className="reuse-modal-header"><div><h3 id="reuse-modal-title">Pilih video dari Audit History</h3><p>Hanya audit dengan video, hasil AI Review, dan evidence yang masih tersedia ditampilkan.</p></div><button className="icon-button" type="button" aria-label="Tutup" onClick={() => setReuseModalOpen(false)}>×</button></header>
+                  <header className="reuse-modal-header"><div><h3 id="reuse-modal-title">Pilih video dari Audit History</h3><p>Pilih apakah akan menguji ulang AI Review dari hasil Computer Vision, atau menggunakan hasil AI Review yang sudah tersimpan.</p></div><button className="icon-button" type="button" aria-label="Tutup" onClick={() => setReuseModalOpen(false)}>×</button></header>
                   <div className="reuse-modal-search"><input value={reuseSearch} placeholder="Cari Audit ID, nama sopir, sales, atau LEN..." onChange={(event) => { setReuseSearch(event.target.value); setReusePage(1); }} onKeyDown={(event) => { if (event.key === "Enter") void loadReuseCandidates(1, reuseSearch); }}/><button className="button secondary small" type="button" onClick={() => { setReusePage(1); void loadReuseCandidates(1, reuseSearch); }}>Cari</button></div>
                   <div className="reuse-modal-list">
                     {reuseModalLoading ? <p className="muted">Memeriksa ketersediaan video dan evidence...</p> : reuseModalError ? <div className="notice error">{reuseModalError}</div> : reuseCandidates.length === 0 ? <p className="muted">Tidak ada audit yang memenuhi syarat pada hasil pencarian ini.</p> : reuseCandidates.slice((reusePage - 1) * 25, reusePage * 25).map((item) => <div className="reuse-audit-row" key={item.auditId}>
                       <div><strong>{item.auditId}</strong><small>{item.driverName ? `${item.driverName} · ` : ""}{item.salesName || "Sales tidak diketahui"} · {item.lenName || item.lenId || "LEN tidak diketahui"} · {item.auditDate || "Tanggal tidak diketahui"}</small><small>{item.videoBatchId}</small></div>
-                      <button className="button secondary small" type="button" disabled={Boolean(reuseLoadingAuditId)} onClick={() => void handleReusePreviousAudit(item)}>{reuseLoadingAuditId === item.auditId ? "Memeriksa..." : "Gunakan video"}</button>
+                      <div className="reuse-audit-actions">
+                        <button className="button secondary small" type="button" disabled={Boolean(reuseLoadingAuditId) || !item.reuseProcessingReady} onClick={() => void handleReusePreviousAudit(item, "PROCESSING")}>{reuseLoadingAuditId === item.auditId ? "Menyiapkan..." : "Sampai Video Processing"}</button>
+                        <button className="button primary small" type="button" disabled={Boolean(reuseLoadingAuditId) || !item.reuseAiReviewReady} onClick={() => void handleReusePreviousAudit(item, "AI_REVIEW")}>Sampai AI Review</button>
+                      </div>
                     </div>)}
                   </div>
                   <footer className="reuse-modal-footer"><span>Halaman {reusePage} · {reuseTotal.toLocaleString("id-ID")} audit memenuhi syarat</span><div><button className="button secondary small" type="button" disabled={reusePage <= 1 || reuseModalLoading} onClick={() => setReusePage((current) => Math.max(1, current - 1))}>Sebelumnya</button><button className="button secondary small" type="button" disabled={reusePage * 25 >= reuseTotal || reuseModalLoading} onClick={() => setReusePage((current) => current + 1)}>Berikutnya</button></div></footer>
                 </section>
               </div>}
-              <VideoBatchPanel onBatchChange={handleVideoBatchChange} initialBatchId={latestVideoBatchId} lenId={gpsLenId} onLenIdChange={setGpsLenId} phase="upload" auditId={activeAuditIdRef.current} auditCompleted={historyProgress[activeAuditIdRef.current ?? ""] === true} reusedMode={reusedVideoBatch} onContinueToReview={() => setWorkflowStep("review")} onContinueToFinal={() => setWorkflowStep("final")} onProcessingSettled={handleVideoProcessingSettled} onReviewSettled={handleVideoReviewSettled}/>
+              <VideoBatchPanel onBatchChange={handleVideoBatchChange} initialBatchId={latestVideoBatchId} lenId={gpsLenId} onLenIdChange={setGpsLenId} phase="upload" auditId={activeAuditIdRef.current} auditCompleted={historyProgress[activeAuditIdRef.current ?? ""] === true} reusedMode={reusedVideoBatch} reusedAiReviewAvailable={reusedAiReviewAvailable} onContinueToReview={() => setWorkflowStep("review")} onContinueToFinal={() => setWorkflowStep("final")} onProcessingSettled={handleVideoProcessingSettled} onReviewSettled={handleVideoReviewSettled}/>
               </div>
               <div className="guided-stage-actions"><button className="button secondary" onClick={() => setWorkflowStep("gps")}>← Kembali ke GPS Audit</button></div>
             </div>
@@ -987,7 +1013,7 @@ function App() {
           {workflowStep === "review" && (
             <div className="guided-stage">
               <div className="guided-stage-intro"><span className="guided-stage-icon">04</span><div><h2>AI Evidence Review</h2><p>Periksa bukti visual berdasarkan frame terpilih dan hasil deteksi. AI Review tidak memutuskan customer match atau geofence; keputusan integrasi dilakukan pada Final Audit.</p></div></div>
-              <VideoBatchPanel onBatchChange={handleVideoBatchChange} initialBatchId={latestVideoBatchId} lenId={gpsLenId} onLenIdChange={setGpsLenId} phase="review" auditId={activeAuditIdRef.current} auditCompleted={historyProgress[activeAuditIdRef.current ?? ""] === true} reusedMode={reusedVideoBatch} onContinueToReview={() => setWorkflowStep("review")} onContinueToFinal={() => setWorkflowStep("final")} onProcessingSettled={handleVideoProcessingSettled} onReviewSettled={handleVideoReviewSettled}/>
+              <VideoBatchPanel onBatchChange={handleVideoBatchChange} initialBatchId={latestVideoBatchId} lenId={gpsLenId} onLenIdChange={setGpsLenId} phase="review" auditId={activeAuditIdRef.current} auditCompleted={historyProgress[activeAuditIdRef.current ?? ""] === true} reusedMode={reusedVideoBatch} reusedAiReviewAvailable={reusedAiReviewAvailable} onContinueToReview={() => setWorkflowStep("review")} onContinueToFinal={() => setWorkflowStep("final")} onProcessingSettled={handleVideoProcessingSettled} onReviewSettled={handleVideoReviewSettled}/>
               <div className="guided-stage-actions"><button className="button secondary" onClick={() => setWorkflowStep("videos")}>← Kembali ke video</button></div>
             </div>
           )}
@@ -1082,7 +1108,7 @@ function App() {
                   <div><span>Tanggal audit</span><strong>{gpsAudit?.summary?.date || "—"}</strong></div>
                   <div><span>Audit ID</span><strong>{activeAuditIdRef.current || gpsAudit?.auditId || "—"}</strong></div>
                 </div>
-                {finalAudit.mode === "SIMULATION" && <div className="batch-model-notice"><strong>SIMULATION MODE</strong><p>Hasil reviewer masih Mock AI. Final status sengaja dikunci REVIEW dan belum boleh dipakai sebagai keputusan audit operasional.</p></div>}
+
                 {finalAudit.scopeCompatibility && <div className={`scope-compatibility ${finalAudit.scopeCompatibility.status === "MATCH" ? "match" : finalAudit.scopeCompatibility.status === "MISMATCH" ? "mismatch" : "unverified"}`}>
                   <div className="scope-compatibility-heading"><strong>Kesamaan sumber GPS & video</strong><span className={`status-pill ${finalAudit.scopeCompatibility.status === "MATCH" ? "green" : finalAudit.scopeCompatibility.status === "MISMATCH" ? "red" : "amber"}`}>{finalAudit.scopeCompatibility.status}</span></div>
                   <div className="scope-meta-grid">
@@ -1098,9 +1124,6 @@ function App() {
                   <div><span>Total video</span><strong>{finalAudit.summary?.totalVideos ?? 0}</strong></div>
                   <div><span>Customer linked</span><strong>{finalAudit.summary?.customerLinkedVideos ?? 0}</strong></div>
                   <div><span>GPS stop linked</span><strong>{finalAudit.summary?.gpsStopLinkedVideos ?? 0}</strong></div>
-                  <div><span>Valid</span><strong>{finalAudit.summary?.valid ?? 0}</strong></div>
-                  <div><span>Invalid</span><strong>{finalAudit.summary?.invalid ?? 0}</strong></div>
-                  <div><span>Review</span><strong>{finalAudit.summary?.review ?? 0}</strong></div>
                   <div><span>Stop tanpa video</span><strong>{finalAudit.scopeCompatibility?.canLink ? finalAudit.summary?.customerStopsWithoutVideo ?? 0 : "Tidak dihitung"}</strong></div>
                   <div><span>Reviewer</span><strong>{finalAudit.reviewer?.provider ?? "—"}</strong></div>
                 </div>
@@ -1111,7 +1134,7 @@ function App() {
                   </summary>
                 <div className="audit-table-wrap">
                   <table className="audit-table">
-                    <thead><tr><th>Video</th><th>Pelanggan</th><th>Jarak</th><th>Pemberhentian GPS</th><th>Visual</th><th>Hasil akhir</th></tr></thead>
+                    <thead><tr><th>Video</th><th>Pelanggan</th><th>Jarak</th><th>Pemberhentian GPS</th><th>Visual</th></tr></thead>
                     <tbody>
                       {(finalAudit.videos ?? []).map((item: Record<string, any>) => <tr key={item.videoId}>
                         <td><strong>{item.videoId}</strong><small>{item.filename}</small></td>
@@ -1119,9 +1142,9 @@ function App() {
                         <td>{item.customerMatch?.distanceMeters == null ? "—" : `${item.customerMatch.distanceMeters} m`}<small>Lokasi: {item.locationCheck?.status ?? item.customerMatch?.status}</small><small>{item.coordinateQuality?.status === "REVIEW" ? "Kualitas koordinat: REVIEW" : item.coordinateQuality?.status === "NOT_EVALUATED" ? "Koordinat belum dievaluasi" : ""}</small></td>
                         <td><strong>{item.gpsStopMatch?.stopId ?? (item.gpsStopMatch?.source === "VIDEO_LOCATION" ? "Video Location" : "—")}</strong><small>{item.gpsStopMatch?.status}{item.gpsStopMatch?.source === "VIDEO_LOCATION" ? " · tanpa KMZ stop" : ""}</small></td>
                         <td><small>P:{item.visualChecks?.poster?.status ?? "—"} · H:{item.visualChecks?.human?.status ?? "—"} · T:{item.visualChecks?.shop?.status ?? "—"}</small></td>
-                        <td><span className={`status-pill ${item.finalStatus === "VALID" ? "green" : item.finalStatus === "INVALID" ? "red" : "amber"}`}>{item.finalStatus}</span><div className="video-relink-controls"><button className="button secondary tiny" type="button" disabled={relinkBusyVideoId === String(item.videoId)} onClick={() => { setRelinkModalVideo(item); setRelinkSearch(""); setRelinkSelections((current) => ({ ...current, [String(item.videoId)]: "" })); }}>Ubah pelanggan</button></div>{item.manualCustomerAssignment && <small className="manual-relink-note">Relasi dikoreksi manual · {item.manualCustomerAssignment.reason}</small>}</td>
+                        <td><div className="video-relink-controls"><button className="button secondary tiny" type="button" disabled={relinkBusyVideoId === String(item.videoId)} onClick={() => { setRelinkModalVideo(item); setRelinkSearch(""); setRelinkSelections((current) => ({ ...current, [String(item.videoId)]: "" })); }}>Ubah pelanggan</button></div>{item.manualCustomerAssignment && <small className="manual-relink-note">Relasi dikoreksi manual · {item.manualCustomerAssignment.reason}</small>}</td>
                       </tr>)}
-                      {(!finalAudit.videos || finalAudit.videos.length === 0) && <tr><td colSpan={6} className="audit-empty-cell">Belum ada hasil video untuk digabungkan.</td></tr>}
+                      {(!finalAudit.videos || finalAudit.videos.length === 0) && <tr><td colSpan={5} className="audit-empty-cell">Belum ada hasil video untuk digabungkan.</td></tr>}
                     </tbody>
                   </table>
                 </div>
@@ -1269,9 +1292,7 @@ function App() {
       const pageCount = Math.max(1, Math.ceil(historyTotal / historyPageSize));
       const startRecord = historyTotal === 0 ? 0 : (historyPage - 1) * historyPageSize + 1;
       const endRecord = Math.min(historyPage * historyPageSize, historyTotal);
-      const activeFilters = Boolean(historyWorkflowStatus || historyDecision || historyLen || historySales || historyDateFrom || historyDateTo || historySearch);
-      const decisionLabel = (decision: AuditRunRecord["decision"]) => decision === "VALID" ? "PASS" : decision === "INVALID" ? "FAIL" : decision === "REVIEW" ? "REVIEW" : "—";
-      const resultClass = (decision: AuditRunRecord["decision"]) => decision === "VALID" ? "green" : decision === "INVALID" ? "red" : decision === "REVIEW" ? "amber" : "muted";
+      const activeFilters = Boolean(historyWorkflowStatus || historyLen || historySales || historyDateFrom || historyDateTo || historySearch);
       const sortMark = (column: string) => historySortBy === column ? (historySortOrder === "asc" ? " ↑" : " ↓") : "";
       return (
         <>
@@ -1287,7 +1308,6 @@ function App() {
             </div>
             <div className="history-filters">
               <label><span>Status</span><select value={historyWorkflowStatus} onChange={(event) => { setHistoryWorkflowStatus(event.target.value); setHistoryPage(1); }}><option value="">Semua status</option><option value="IN_PROGRESS">In Progress</option><option value="COMPLETED">Completed</option></select></label>
-              <label><span>Hasil audit</span><select value={historyDecision} onChange={(event) => { setHistoryDecision(event.target.value); setHistoryPage(1); }}><option value="">Semua hasil</option><option value="VALID">PASS</option><option value="REVIEW">REVIEW</option><option value="INVALID">FAIL</option></select></label>
               <label><span>LEN</span><select value={historyLen} onChange={(event) => { setHistoryLen(event.target.value); setHistoryPage(1); }}><option value="">Semua LEN</option>{historyFacets.lens.map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
               <label><span>Sales</span><select value={historySales} onChange={(event) => { setHistorySales(event.target.value); setHistoryPage(1); }}><option value="">Semua sales</option>{historyFacets.sales.map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
               <label><span>Periode</span><select value={historyDatePreset} onChange={(event) => applyHistoryDatePreset(event.target.value)}><option value="CUSTOM">Custom range</option><option value="TODAY">Today</option><option value="YESTERDAY">Yesterday</option><option value="LAST_7_DAYS">Last 7 days</option><option value="LAST_30_DAYS">Last 30 days</option></select></label>
@@ -1304,16 +1324,15 @@ function App() {
                 <th><button onClick={() => toggleHistorySort("date")}>Tanggal{sortMark("date")}</button></th>
                 <th><button onClick={() => toggleHistorySort("sales")}>Sales{sortMark("sales")}</button></th>
                 <th><button onClick={() => toggleHistorySort("len")}>LEN{sortMark("len")}</button></th>
-                <th>Kendaraan</th><th><button onClick={() => toggleHistorySort("status")}>Status{sortMark("status")}</button></th><th><button onClick={() => toggleHistorySort("result")}>Hasil{sortMark("result")}</button></th><th>GPS Stops</th><th>Customers</th><th>Videos</th><th></th>
+                <th>Kendaraan</th><th><button onClick={() => toggleHistorySort("status")}>Status{sortMark("status")}</button></th><th>GPS Stops</th><th>Customers</th><th>Videos</th><th>Aksi</th>
               </tr></thead><tbody>{auditHistory.map((item) => <tr key={item.auditId} onClick={() => void handleOpenAudit(item.auditId)}>
                 <td><strong>{item.auditDate || "—"}</strong><small>{item.auditId}</small></td>
                 <td>{item.salesName || "—"}</td><td>{item.lenName || item.lenId || "—"}</td><td>{item.vehicleName || "—"}</td>
                 <td><span className={`status-pill ${historyProgress[item.auditId] ? "green" : "amber"}`}>{historyProgress[item.auditId] ? "Completed" : "In Progress"}</span></td>
-                <td><span className={`status-pill ${resultClass(item.decision)}`}>{decisionLabel(item.decision)}</span></td>
                 <td>{item.gpsSummary?.mainStopCount != null ? String(item.gpsSummary.mainStopCount) : "—"}</td>
                 <td>{item.gpsSummary?.customerCount != null ? String(item.gpsSummary.customerCount) : "—"}</td>
                 <td>{item.finalSummary?.totalVideos != null ? String(item.finalSummary.totalVideos) : "—"}</td>
-                <td><button className="button secondary small" disabled={openingAuditId === item.auditId} onClick={(event) => { event.stopPropagation(); void handleOpenAudit(item.auditId); }}>{openingAuditId === item.auditId ? "Membuka..." : "Buka →"}</button></td>
+                <td><div className="history-row-actions"><button className="button secondary small" disabled={openingAuditId === item.auditId} onClick={(event) => { event.stopPropagation(); void handleOpenAudit(item.auditId); }}>{openingAuditId === item.auditId ? "Membuka..." : "Buka →"}</button>{!historyProgress[item.auditId] && <button className="button danger small" onClick={(event) => { event.stopPropagation(); if (!window.confirm(`Hapus audit ${item.auditId}? Seluruh data dan evidence milik audit ini akan dihapus. Audit Completed tidak dapat dihapus.`)) return; void deleteAuditRun(item.auditId).then((result) => { setSuccess(result.evidencePreservedForOtherAudits ? "Audit dihapus. Evidence tetap dipertahankan karena masih digunakan audit lain." : "Audit dan evidence berhasil dihapus."); void refreshAuditHistory(); }).catch((cause) => setError(cause instanceof Error ? cause.message : "Gagal menghapus audit.")); }}>Hapus</button>}</div></td>
               </tr>)}</tbody></table>
               <div className="history-pagination"><span>Showing <strong>{startRecord.toLocaleString("id-ID")}–{endRecord.toLocaleString("id-ID")}</strong> of <strong>{historyTotal.toLocaleString("id-ID")}</strong> audits</span><div className="history-page-controls"><label>Rows <select value={historyPageSize} onChange={(event) => { setHistoryPageSize(Number(event.target.value)); setHistoryPage(1); }}><option value={10}>10</option><option value={25}>25</option><option value={50}>50</option><option value={100}>100</option></select></label><button className="button secondary small" disabled={historyPage <= 1 || historyLoading} onClick={() => navigateHistoryPage(historyPage - 1)}>Previous</button><span>Page {historyPage} of {pageCount}</span><button className="button secondary small" disabled={historyPage >= pageCount || historyLoading} onClick={() => navigateHistoryPage(historyPage + 1)}>Next</button></div></div>
             </div>
@@ -1464,7 +1483,7 @@ function App() {
         <header className="topbar"><div className="breadcrumb">Workspace <span>/</span> <strong>{activeTitle}</strong></div><div className="topbar-right">{import.meta.env.VITE_APP_ENV === "development" && <span className="environment development"><i/> Development</span>}<div className="profile-menu-wrap"><button type="button" className="profile-trigger" aria-expanded={profileMenuOpen} onClick={() => setProfileMenuOpen((value) => !value)}><span className="profile-avatar">{(authUser?.fullName || authUser?.username || "U").slice(0,1).toUpperCase()}</span><span className="profile-trigger-copy"><strong>{authUser?.fullName}</strong><small>{authUser?.role}</small></span><span className="profile-chevron">⌄</span></button>{profileMenuOpen && <><button className="profile-menu-dismiss" aria-label="Tutup menu profil" onClick={() => setProfileMenuOpen(false)} /><div className="profile-dropdown"><div className="profile-dropdown-identity"><strong>{authUser?.fullName}</strong><small>@{authUser?.username} · {authUser?.role}</small></div><button type="button" onClick={() => { setProfileMenuOpen(false); void handleLogout(); }}>↪ <span>Logout</span></button></div></>}</div></div></header>
         <div className="main-scroll">
           <div className="page-content">{renderContent()}</div>
-          <footer className="page-footer"><span>BUANA AUDIT <i>•</i> v1.7.35</span><span>GPS & Video Sales Audit</span></footer>
+          <footer className="page-footer"><span>BUANA AUDIT <i>•</i> v1.7.49</span><span>GPS & Video Sales Audit</span></footer>
         </div>
       </main>
       {auditMapModalOpen && <div className="audit-map-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setAuditMapModalOpen(false); }}><section className="audit-map-modal" role="dialog" aria-modal="true" aria-label="Peta Audit"><header><div><p className="eyebrow">GEOSPATIAL OVERVIEW</p><h2>Peta Audit</h2><p className="muted">Jelajahi rute GPS, lokasi pelanggan, GPS stop, dan lokasi aktual kunjungan.</p></div><button type="button" className="icon-button" onClick={() => setAuditMapModalOpen(false)} aria-label="Tutup peta">×</button></header><div className="audit-map-modal-body"><MapViewer gpsAudit={gpsAudit} finalAudit={finalAudit} /></div><footer><span className="muted">Gunakan scroll untuk zoom dan drag untuk menggeser peta.</span><button type="button" className="button secondary" onClick={() => { setAuditMapModalOpen(false); navigateSection("map"); }}>Buka Map Viewer penuh ↗</button></footer></section></div>}

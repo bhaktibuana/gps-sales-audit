@@ -1,6 +1,6 @@
 {
   "name": "@gps-audit/contracts",
-  "version": "1.6.26",
+  "version": "1.7.46",
   "private": true,
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

@@ -1172,18 +1172,55 @@ def _build_evidence_frames(
                     selected.setdefault(candidate_time, set()).add("context")
                     break
 
-    # Cap payload size at eight frames. Preserve detector evidence first,
-    # then use context frames to fill the remaining slots.
-    priority_categories = ("poster", "human", "vehicle_context", "shop", "poster_candidate_vehicle", "poster_candidate_review")
+    # Keep category coverage before filling spare slots. A long list of poster
+    # candidates must not crowd out the only human, shop, or vehicle frame.
     selected_times = sorted(selected)
     if len(selected_times) > 8:
-        priority_times = [
-            timestamp for timestamp in selected_times
-            if any(category in selected[timestamp] for category in priority_categories)
-        ]
-        context_times = [timestamp for timestamp in selected_times if timestamp not in priority_times]
-        selected_times = (priority_times + context_times)[:8]
-        selected = {timestamp: selected[timestamp] for timestamp in selected_times}
+        category_priority = (
+            ("poster", "poster_candidate_review", "poster_candidate_vehicle"),
+            ("shop",),
+            ("human",),
+            ("vehicle_context",),
+        )
+        chosen: list[float] = []
+        for accepted_categories in category_priority:
+            candidates = [
+                timestamp for timestamp in selected_times
+                if timestamp not in chosen
+                and any(category in selected[timestamp] for category in accepted_categories)
+            ]
+            if candidates:
+                # Prefer a confirmed poster over an ambiguous/vehicle-surface
+                # candidate; other categories have one semantic priority each.
+                def category_score(timestamp: float) -> tuple[int, float]:
+                    categories = selected[timestamp]
+                    score = 0
+                    if "poster" in categories:
+                        score += 30
+                    if "shop" in categories:
+                        score += 20
+                    if "human" in categories:
+                        score += 20
+                    if "vehicle_context" in categories:
+                        score += 20
+                    if "poster_candidate_review" in categories:
+                        score += 10
+                    if "poster_candidate_vehicle" in categories:
+                        score += 5
+                    return (-score, timestamp)
+                chosen.append(sorted(candidates, key=category_score)[0])
+
+        # Fill remaining slots with the strongest detector evidence, then context.
+        remaining = [timestamp for timestamp in selected_times if timestamp not in chosen]
+        remaining.sort(key=lambda timestamp: (
+            0 if "poster" in selected[timestamp] else
+            1 if "poster_candidate_review" in selected[timestamp] else
+            2 if "poster_candidate_vehicle" in selected[timestamp] else
+            3 if "context" not in selected[timestamp] else 4,
+            timestamp,
+        ))
+        chosen.extend(remaining[: max(0, 8 - len(chosen))])
+        selected = {timestamp: selected[timestamp] for timestamp in sorted(chosen[:8])}
 
     frame_lookup = {round(timestamp, 2): image for timestamp, image in frames}
     evidence: list[dict[str, Any]] = []

@@ -141,6 +141,32 @@ class PosterMatchingTests(unittest.TestCase):
         self.assertTrue(all(item.get("imageBase64", "").startswith("/9j/") for item in evidence))
 
 
+    def test_evidence_selection_preserves_all_detected_categories_under_eight_frame_cap(self):
+        frames = [(float(index), np.full((120, 160, 3), index * 10, dtype=np.uint8)) for index in range(12)]
+        reference_results = {}
+        for index in range(7):
+            reference_results[f"poster_ref_{index}"] = {
+                "status": "DETECTED",
+                "topCandidate": {"frameTimeSeconds": float(index), "confidence": 0.9},
+            }
+        evidence = _build_evidence_frames(
+            frames,
+            {"status": "DETECTED", "referenceResults": reference_results},
+            {"status": "DETECTED", "observations": [{"frameTimeSeconds": 8.0, "peopleCount": 1, "detections": [{"confidence": 0.95}]}]},
+            {"status": "DETECTED", "bestFrameTimeSeconds": 9.0},
+            {"status": "DETECTED", "observations": [{"frameTimeSeconds": 10.0, "vehicles": [{"confidence": 0.93}]}]},
+        )
+        categories = {category for item in evidence for category in item["categories"]}
+        self.assertLessEqual(len(evidence), 8)
+        self.assertIn("poster", categories)
+        self.assertIn("human", categories)
+        self.assertIn("shop", categories)
+        self.assertIn("vehicle_context", categories)
+        self.assertTrue(any("human" in item["categories"] for item in evidence))
+        self.assertTrue(any("shop" in item["categories"] for item in evidence))
+        self.assertTrue(any("vehicle_context" in item["categories"] for item in evidence))
+
+
 class PosterContextGuardTests(unittest.TestCase):
     def _poster_candidate(self):
         return {
