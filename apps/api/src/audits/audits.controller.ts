@@ -33,6 +33,11 @@ export class AuditsController {
     return this.audits.list({ search, status, workflowStatus, decision, lenId, salesName, dateFrom, dateTo, sortBy, sortOrder, limit: limit ? Number(limit) : 25, offset: offset ? Number(offset) : 0 });
   }
 
+  @Delete(":auditId")
+  delete(@Param("auditId") auditId: string) {
+    return this.audits.deleteAudit(auditId);
+  }
+
   @Get(":auditId")
   get(@Param("auditId") auditId: string) {
     return this.audits.get(auditId);

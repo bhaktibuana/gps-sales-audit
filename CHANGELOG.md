@@ -747,3 +747,10 @@
 - Dual-action Audit History video reuse: reuse through completed Video Processing to run a fresh AI Review, or reuse through completed AI Review with its saved result.
 - Independent reuse batch manifests with hard-linked source video/evidence assets, preserving source audit and batch results.
 - Separate readiness checks for Video Processing reuse and completed AI Review reuse.
+
+## v1.7.49
+- Added deletion of audits that are not Completed; Completed audits are protected.
+- Audit deletion removes the audit's artifacts and its video batch storage only when no other audit references that batch. Reused evidence in another audit is preserved.
+- Removed PASS/FAIL/REVIEW result column and result filter from Audit History.
+- Removed final outcome labels/counts from the Audit Result view while retaining operational evidence details.
+- Synchronized application package versions and UI footer to v1.7.49.

@@ -1190,6 +1190,50 @@ export class AuditPersistenceService implements OnModuleDestroy {
     }
   }
 
+  async deleteAudit(auditId: string) {
+    await this.ensureSchema();
+    const pool = this.getPool();
+    const client = await pool.connect();
+    let artifactPaths: string[] = [];
+    let batchId: string | null = null;
+    let deleteBatchStorage = false;
+    try {
+      await client.query("BEGIN");
+      const found = await client.query<AuditRunRow>("SELECT * FROM audit_runs WHERE audit_id = $1 FOR UPDATE", [auditId]);
+      const audit = found.rows[0];
+      if (!audit) throw new NotFoundException("Audit tidak ditemukan.");
+      if (audit.status === "FINALIZED") {
+        const pending = await client.query(`SELECT COUNT(*)::int AS count FROM audit_review_cases WHERE audit_id = $1 AND is_active = TRUE AND review_status <> 'DECIDED'`, [auditId]);
+        if (Number(pending.rows[0]?.count ?? 0) === 0) throw new BadRequestException("Audit berstatus Completed tidak dapat dihapus.");
+      }
+      batchId = audit.video_batch_id;
+      const artifacts = await client.query("SELECT relative_path FROM audit_artifacts WHERE audit_id = $1", [auditId]);
+      artifactPaths = artifacts.rows.map((row) => String(row.relative_path));
+      await client.query("DELETE FROM audit_runs WHERE audit_id = $1", [auditId]);
+      if (batchId) {
+        const refs = await client.query("SELECT COUNT(*)::int AS count FROM audit_runs WHERE video_batch_id = $1", [batchId]);
+        deleteBatchStorage = Number(refs.rows[0]?.count ?? 0) === 0;
+      }
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+    const root = resolve(this.storageRoot);
+    for (const relativePath of artifactPaths) {
+      const filePath = resolve(root, relativePath);
+      if (filePath !== root && filePath.startsWith(`${root}${sep}`)) await rm(filePath, { force: true });
+    }
+    if (deleteBatchStorage && batchId) {
+      const batchRoot = resolve(root, "video-batches", batchId);
+      const batchParent = resolve(root, "video-batches");
+      if (batchRoot.startsWith(`${batchParent}${sep}`)) await rm(batchRoot, { recursive: true, force: true });
+    }
+    return { auditId, deleted: true, evidenceDeleted: deleteBatchStorage, evidencePreservedForOtherAudits: Boolean(batchId && !deleteBatchStorage) };
+  }
+
   async deleteArtifact(auditId: string, artifactKey: string) {
     await this.ensureSchema();
     if (!ARTIFACTS.has(artifactKey)) throw new BadRequestException("Jenis artifact tidak dikenali.");

@@ -248,6 +248,11 @@ export async function createAuditRun(input: { lenId?: string; salesName?: string
   return readApiPayload<AuditRunRecord>(response, "Gagal membuat audit run");
 }
 
+export async function deleteAuditRun(auditId: string): Promise<{ auditId: string; deleted: boolean; evidenceDeleted: boolean; evidencePreservedForOtherAudits: boolean }> {
+  const response = await fetch(`/api/audits/${encodeURIComponent(auditId)}`, { method: "DELETE" });
+  return readApiPayload(response, "Gagal menghapus audit");
+}
+
 export async function updateAuditRun(auditId: string, input: Partial<AuditRunRecord>): Promise<AuditRunRecord> {
   const response = await fetch(`/api/audits/${encodeURIComponent(auditId)}`, {
     method: "PATCH",
