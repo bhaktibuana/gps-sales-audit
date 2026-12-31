@@ -260,7 +260,7 @@ function App() {
   };
 
   const resetHistoryFilters = () => {
-    setHistorySearch(""); setHistoryWorkflowStatus(""); setHistoryDecision("");
+    setHistorySearch(""); setHistoryWorkflowStatus("");
     setHistoryLen(""); setHistorySales(""); setHistoryDateFrom(""); setHistoryDateTo(""); setHistoryDatePreset("CUSTOM");
     setHistoryPage(1);
   };
